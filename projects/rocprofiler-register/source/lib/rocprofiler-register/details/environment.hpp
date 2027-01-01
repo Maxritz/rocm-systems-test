@@ -23,11 +23,17 @@
 #include <fmt/format.h>
 #include <glog/logging.h>
 
-#include <unistd.h>
+#if defined(_WIN32)
+#    include "platform/win32_compat.hpp"
+#else
+#    include <unistd.h>
+#endif
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <optional>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -37,13 +43,24 @@ namespace rocprofiler_register
 {
 namespace common
 {
+constexpr char
+path_list_separator() noexcept
+{
+#if defined(_WIN32)
+    return ';';
+#else
+    return ':';
+#endif
+}
+
 namespace
 {
 inline std::string
 get_env_impl(std::string_view env_id, std::string_view _default)
 {
     if(env_id.empty()) return std::string{ _default };
-    char* env_var = ::std::getenv(env_id.data());
+    const auto env_name = std::string{ env_id };
+    char*      env_var  = ::std::getenv(env_name.c_str());
     if(env_var) return std::string{ env_var };
     return std::string{ _default };
 }
@@ -58,7 +75,8 @@ inline int
 get_env_impl(std::string_view env_id, int _default)
 {
     if(env_id.empty()) return _default;
-    char* env_var = ::std::getenv(env_id.data());
+    const auto env_name = std::string{ env_id };
+    char*      env_var  = ::std::getenv(env_name.c_str());
     if(env_var)
     {
         try
@@ -83,25 +101,27 @@ inline bool
 get_env_impl(std::string_view env_id, bool _default)
 {
     if(env_id.empty()) return _default;
-    char* env_var = ::std::getenv(env_id.data());
+    const auto env_name = std::string{ env_id };
+    char*      env_var  = ::std::getenv(env_name.c_str());
     if(env_var)
     {
-        if(std::string_view{ env_var }.empty())
+        // Do not modify the process environment while parsing a boolean.
+        auto value = std::string{ env_var };
+        if(value.empty())
         {
             throw std::runtime_error(std::string{ "No boolean value provided for " } +
                                      std::string{ env_id });
         }
 
-        if(std::string_view{ env_var }.find_first_not_of("0123456789") ==
-           std::string_view::npos)
+        if(value.find_first_not_of("0123456789") == std::string::npos)
         {
-            return static_cast<bool>(std::stoi(env_var));
+            return std::stoi(value) != 0;
         }
 
-        for(size_t i = 0; i < strlen(env_var); ++i)
-            env_var[i] = tolower(env_var[i]);
+        for(auto& itr : value)
+            itr = static_cast<char>(tolower(static_cast<unsigned char>(itr)));
         for(const auto& itr : { "off", "false", "no", "n", "f", "0" })
-            if(strcmp(env_var, itr) == 0) return false;
+            if(value == itr) return false;
 
         return true;
     }
@@ -111,16 +131,19 @@ get_env_impl(std::string_view env_id, bool _default)
 inline int
 set_env_impl(std::string_view env_id, bool value, int overwrite)
 {
-    return ::setenv(env_id.data(), (value) ? "1" : "0", overwrite);
+    const auto env_name = std::string{ env_id };
+    return ::setenv(env_name.c_str(), (value) ? "1" : "0", overwrite);
 }
 
 template <typename Tp>
 int  // NOLINTNEXTLINE(performance-unnecessary-value-param)
 set_env_impl(std::string_view env_id, Tp value, int overwrite)
 {
-    auto str_value = std::stringstream{};
+    const auto env_name = std::string{ env_id };
+    auto       str_value = std::stringstream{};
     str_value << value;
-    return ::setenv(env_id.data(), str_value.str().c_str(), overwrite);
+    const auto env_value = str_value.str();
+    return ::setenv(env_name.c_str(), env_value.c_str(), overwrite);
 }
 }  // namespace
 
@@ -144,7 +167,8 @@ inline std::optional<std::string>
 get_env_optional(std::string_view env_id)
 {
     if(env_id.empty()) return std::nullopt;
-    if(const auto* env_var = ::std::getenv(env_id.data())) return std::string{ env_var };
+    const auto env_name = std::string{ env_id };
+    if(const auto* env_var = ::std::getenv(env_name.c_str())) return std::string{ env_var };
     return std::nullopt;
 }
 

@@ -14,6 +14,7 @@ string(REGEX REPLACE "(\n|\r)" "" FULL_VERSION_STRING "${FULL_VERSION_STRING}")
 string(REGEX REPLACE "([0-9]+)\.([0-9]+)\.([0-9]+)(.*)" "\\1.\\2.\\3"
                      ROCPROFILER_REGISTER_VERSION "${FULL_VERSION_STRING}")
 
+if(NOT MSVC)
 foreach(_LANG C CXX)
     set(CMAKE_${_LANG}_FLAGS_COVERAGE_INIT
         "-Og -g3 -fno-omit-frame-pointer -fno-optimize-sibling-calls -fno-inline-functions -fprofile-abs-path -fprofile-arcs -ftest-coverage --coverage"
@@ -23,6 +24,7 @@ foreach(_LANG C CXX)
         "${CMAKE_${_LANG}_FLAGS_COVERAGE_INIT}"
         CACHE STRING "${_LANG} flags for code coverage builds")
 endforeach()
+endif()
 
 project(
     rocprofiler-register

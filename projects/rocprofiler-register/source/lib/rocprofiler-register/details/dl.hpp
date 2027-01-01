@@ -28,9 +28,13 @@
 #include <string_view>
 #include <vector>
 
-#include <dlfcn.h>
-#include <sys/types.h>
-#include <unistd.h>
+#if defined(_WIN32)
+#    include "platform/win32_compat.hpp"
+#else
+#    include <dlfcn.h>
+#    include <sys/types.h>
+#    include <unistd.h>
+#endif
 
 namespace rocprofiler_register
 {
@@ -50,8 +54,13 @@ struct segment_address_ranges
     std::vector<address_range> ranges   = {};
 };
 
+#if defined(_WIN32)
+std::vector<segment_address_ranges>
+get_segment_addresses();
+#else
 std::vector<segment_address_ranges>
 get_segment_addresses(pid_t _pid = getpid());
+#endif
 
 // helper function for translating generic lib name to resolved path
 std::optional<std::string>

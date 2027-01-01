@@ -196,6 +196,20 @@ set_target_properties(
     rocprofiler-sdk-static-library PROPERTIES OUTPUT_NAME rocprofiler-sdk
                                               DEFINE_SYMBOL rocprofiler_EXPORTS)
 
+# The object library is reused by all three library flavors. Link the private
+# wkmi archive explicitly so a static or shared final link cannot silently
+# omit the D3DKMT thunks required by wkmi.lib.
+if(WIN32 AND TARGET rocprofiler-sdk-wkmi)
+    target_link_libraries(rocprofiler-sdk-shared-library
+                          PRIVATE rocprofiler-sdk-wkmi)
+    if(TARGET rocprofiler-sdk-test-duplicate-shared-library)
+        target_link_libraries(rocprofiler-sdk-test-duplicate-shared-library
+                              PRIVATE rocprofiler-sdk-wkmi)
+    endif()
+    target_link_libraries(rocprofiler-sdk-static-library
+                          PRIVATE $<BUILD_INTERFACE:rocprofiler-sdk-wkmi>)
+endif()
+
 # ----------------------------------------------------------------------------------------#
 #
 # testing

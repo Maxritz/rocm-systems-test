@@ -29,6 +29,7 @@ if(CMAKE_DL_LIBS AND NOT "${CMAKE_DL_LIBS}" STREQUAL "dl")
         CACHE FILEPATH "dynamic linking system library")
 endif()
 
+if(NOT WIN32)
 foreach(_TYPE dl rt)
     if(NOT ${_TYPE}_LIBRARY)
         find_library(${_TYPE}_LIBRARY NAMES ${_TYPE})
@@ -57,6 +58,7 @@ foreach(_TYPE dl rt)
         endif()
     endif()
 endforeach()
+endif()
 
 target_link_libraries(rocprofiler-register-build-flags INTERFACE rocprofiler-register::dl)
 
@@ -64,32 +66,42 @@ target_link_libraries(rocprofiler-register-build-flags INTERFACE rocprofiler-reg
 # set the compiler flags
 #
 
-set(_WARN_STACK_USAGE)
-if(NOT ROCPROFILER_REGISTER_ENABLE_CLANG_TIDY)
-    set(_WARN_STACK_USAGE "-Wstack-usage=8192") # 2 KB
-endif()
+if(MSVC)
+    rocprofiler_register_target_compile_options(
+        rocprofiler-register-build-flags INTERFACE "/W4" "/wd4068" "/EHsc")
+else()
+    set(_WARN_STACK_USAGE)
+    if(NOT ROCPROFILER_REGISTER_ENABLE_CLANG_TIDY)
+        set(_WARN_STACK_USAGE "-Wstack-usage=8192") # 2 KB
+    endif()
 
-rocprofiler_register_target_compile_options(
-    rocprofiler-register-build-flags
-    INTERFACE "-W" "-Wall" "-Wno-unknown-pragmas" "-fstack-protector-strong"
-              "-Wstack-protector" ${_WARN_STACK_USAGE})
+    rocprofiler_register_target_compile_options(
+        rocprofiler-register-build-flags
+        INTERFACE "-W" "-Wall" "-Wno-unknown-pragmas" "-fstack-protector-strong"
+                  "-Wstack-protector" ${_WARN_STACK_USAGE})
+endif()
 
 # ----------------------------------------------------------------------------------------#
 # debug-safe optimizations
 #
-rocprofiler_register_target_compile_options(
-    rocprofiler-register-build-flags
-    LANGUAGES CXX
-    INTERFACE "-faligned-new")
+if(NOT MSVC)
+    rocprofiler_register_target_compile_options(
+        rocprofiler-register-build-flags LANGUAGES CXX INTERFACE "-faligned-new")
+endif()
 
 # ----------------------------------------------------------------------------------------#
 # developer build flags
 #
-rocprofiler_register_target_compile_options(
-    rocprofiler-register-developer-flags
-    LANGUAGES C CXX
-    INTERFACE "-Werror" "-Wdouble-promotion" "-Wshadow" "-Wextra"
-              "-Wno-deprecated-declarations")
+if(MSVC)
+    rocprofiler_register_target_compile_options(
+        rocprofiler-register-developer-flags LANGUAGES C CXX INTERFACE "/W4" "/WX" "/wd4068")
+else()
+    rocprofiler_register_target_compile_options(
+        rocprofiler-register-developer-flags
+        LANGUAGES C CXX
+        INTERFACE "-Werror" "-Wdouble-promotion" "-Wshadow" "-Wextra"
+                  "-Wno-deprecated-declarations")
+endif()
 
 if(ROCPROFILER_REGISTER_BUILD_DEVELOPER)
     target_link_libraries(rocprofiler-register-build-flags
