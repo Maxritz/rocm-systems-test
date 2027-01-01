@@ -49,8 +49,10 @@
 #include <utility>
 #include <vector>
 
-#include <dlfcn.h>
-#include <unistd.h>
+#if !defined(_WIN32)
+#    include <dlfcn.h>
+#    include <unistd.h>
+#endif
 
 namespace
 {
@@ -59,19 +61,21 @@ using rocprofiler_register_library_api_table_func_t =
 }
 
 extern "C" {
-#pragma weak rocprofiler_configure
-#pragma weak rocprofiler_set_api_table
-#pragma weak rocprofiler_attach
-#pragma weak rocprofiler_detach
-#pragma weak rocprofiler_attach_set_api_table
-#pragma weak rocprofiler_register_import_hip
-#pragma weak rocprofiler_register_import_hip_static
-#pragma weak rocprofiler_register_import_hip_compiler
-#pragma weak rocprofiler_register_import_hip_compiler_static
-#pragma weak rocprofiler_register_import_hsa
-#pragma weak rocprofiler_register_import_hsa_static
-#pragma weak rocprofiler_register_import_roctx
-#pragma weak rocprofiler_register_import_roctx_static
+#if !defined(_WIN32)
+#    pragma weak rocprofiler_configure
+#    pragma weak rocprofiler_set_api_table
+#    pragma weak rocprofiler_attach
+#    pragma weak rocprofiler_detach
+#    pragma weak rocprofiler_attach_set_api_table
+#    pragma weak rocprofiler_register_import_hip
+#    pragma weak rocprofiler_register_import_hip_static
+#    pragma weak rocprofiler_register_import_hip_compiler
+#    pragma weak rocprofiler_register_import_hip_compiler_static
+#    pragma weak rocprofiler_register_import_hsa
+#    pragma weak rocprofiler_register_import_hsa_static
+#    pragma weak rocprofiler_register_import_roctx
+#    pragma weak rocprofiler_register_import_roctx_static
+#endif
 
 typedef struct rocprofiler_client_id_t
 {
@@ -145,6 +149,17 @@ rocprofiler_register_import_roctx_static(void);
 namespace
 {
 using namespace rocprofiler_register;
+
+// ELF weak symbols resolve to null when a tool is absent. PE/COFF has no weak
+// symbol equivalent, so use the same runtime lookup through the compatibility
+// layer on Windows. The declarations above remain available for decltype on
+// both platforms, but are not referenced directly on Windows.
+#if defined(_WIN32)
+#    define ROCP_REG_WEAK_ADDRESS(name) dlsym(RTLD_DEFAULT, #name)
+#else
+#    define ROCP_REG_WEAK_ADDRESS(name) (&name)
+#endif
+
 using rocprofiler_set_api_table_t = decltype(::rocprofiler_set_api_table)*;
 using rocprofiler_configure_attachment_tools_t =
     decltype(::rocprofiler_internal_configure_attachment_tools_v1)*;
@@ -421,6 +436,30 @@ struct rocp_import
     std::string_view           library_name = {};
 };
 
+std::string
+library_name_regex(const rocp_import& import)
+{
+#if defined(_WIN32)
+    // Secure-mode validation compares against the loaded PE module basename,
+    // not a Linux SONAME. Keep the original expressions on POSIX.
+    switch(import.library_idx)
+    {
+        case ROCP_REG_HSA: return "hsa-runtime64[.]dll";
+        case ROCP_REG_HIP:
+        case ROCP_REG_HIP_COMPILER: return "amdhip64[.]dll";
+        case ROCP_REG_ROCTX: return "roctx64[.]dll";
+        case ROCP_REG_RCCL: return "rccl[.]dll";
+        case ROCP_REG_ROCDECODE: return "rocdecode[.]dll";
+        case ROCP_REG_ROCJPEG: return "rocjpeg[.]dll";
+        case ROCP_REG_ROCSHMEM: return "rocshmem[.]dll";
+        case ROCP_REG_ROCATTACH: return "rocprofiler-sdk-attach[.]dll";
+        case ROCP_REG_HIPFILE: return "hipfile[.]dll";
+        default: break;
+    }
+#endif
+    return std::string{ import.library_name };
+}
+
 template <size_t... Idx>
 auto rocp_reg_get_imports(std::index_sequence<Idx...>)
 {
@@ -482,8 +521,8 @@ rocp_reg_scan_for_tools()
         common::get_env("ROCPROFILER_REGISTER_FORCE_LOAD",
                         !_rocp_reg_lib.empty() || !_rocp_tool_libs.empty());
 
-    bool _found_tool =
-        (rocprofiler_configure != nullptr || _configure_func != nullptr || _force_tool);
+    bool _found_tool = (ROCP_REG_WEAK_ADDRESS(rocprofiler_configure) != nullptr ||
+                        _configure_func != nullptr || _force_tool);
 
     static void*                       rocprofiler_lib_handle    = nullptr;
     static rocprofiler_set_api_table_t rocprofiler_lib_config_fn = nullptr;
@@ -508,11 +547,14 @@ rocp_reg_scan_for_tools()
             << ((_rocp_reg_lib.empty()) ? "the default rocprofiler-sdk library candidates"
                                         : _rocp_reg_lib);
     }
-    else if(_found_tool && rocprofiler_set_api_table)
+    else if(_found_tool && ROCP_REG_WEAK_ADDRESS(rocprofiler_set_api_table))
     {
-        rocprofiler_lib_config_fn = &rocprofiler_set_api_table;
-        rocprofiler_lib_attach_fn = &rocprofiler_attach;
-        rocprofiler_lib_detach_fn = &rocprofiler_detach;
+        rocprofiler_lib_config_fn = reinterpret_cast<rocprofiler_set_api_table_t>(
+            ROCP_REG_WEAK_ADDRESS(rocprofiler_set_api_table));
+        rocprofiler_lib_attach_fn = reinterpret_cast<rocprofiler_attach_func_t>(
+            ROCP_REG_WEAK_ADDRESS(rocprofiler_attach));
+        rocprofiler_lib_detach_fn = reinterpret_cast<rocprofiler_detach_func_t>(
+            ROCP_REG_WEAK_ADDRESS(rocprofiler_detach));
     }
 
     return rocp_scan_data{ rocprofiler_lib_handle,
@@ -617,9 +659,14 @@ get_attach_library_anchors()
     append_unique(
         get_library_directory(dlsym(RTLD_DEFAULT, rocprofiler_lib_register_entrypoint)));
 
-    // 2. LD_LIBRARY_PATH directories which provide both an attach and an SDK core library
-    for(const auto& itr :
-        utility::delimit(common::get_env("LD_LIBRARY_PATH", std::string{}), ":"))
+    // 2. Platform library-path directories which provide both an attach and an SDK core library
+#if defined(_WIN32)
+    constexpr auto library_path_variable = "PATH";
+#else
+    constexpr auto library_path_variable = "LD_LIBRARY_PATH";
+#endif
+    for(const auto& itr : utility::delimit(common::get_env(library_path_variable, std::string{}),
+                                           std::string{ 1, common::path_list_separator() }))
     {
         auto directory = fs::path{ itr };
         if(has_library_candidate<rocprofiler_attach_load_trait>(directory) &&
@@ -716,11 +763,14 @@ rocp_load_rocprofiler_lib(const std::string& _rocp_reg_lib)
     rocprofiler_attach_func_t   rocprofiler_lib_attach_fn = nullptr;
     rocprofiler_detach_func_t   rocprofiler_lib_detach_fn = nullptr;
 
-    if(rocprofiler_set_api_table)
+    if(ROCP_REG_WEAK_ADDRESS(rocprofiler_set_api_table))
     {
-        rocprofiler_lib_config_fn = &rocprofiler_set_api_table;
-        rocprofiler_lib_attach_fn = &rocprofiler_attach;
-        rocprofiler_lib_detach_fn = &rocprofiler_detach;
+        rocprofiler_lib_config_fn = reinterpret_cast<rocprofiler_set_api_table_t>(
+            ROCP_REG_WEAK_ADDRESS(rocprofiler_set_api_table));
+        rocprofiler_lib_attach_fn = reinterpret_cast<rocprofiler_attach_func_t>(
+            ROCP_REG_WEAK_ADDRESS(rocprofiler_attach));
+        rocprofiler_lib_detach_fn = reinterpret_cast<rocprofiler_detach_func_t>(
+            ROCP_REG_WEAK_ADDRESS(rocprofiler_detach));
     }
 
     // return if found via LD_PRELOAD
@@ -1097,7 +1147,7 @@ rocprofiler_register_library_api_table(
             if(_in_address_range(_import_func_addr, itr.ranges))
             {
                 if(std::regex_search(fs::path{ itr.filepath }.filename().string(),
-                                     std::regex{ _import_match->library_name.data() }))
+                                     std::regex{ library_name_regex(*_import_match) }))
                 {
                     _valid_addr = true;
                 }

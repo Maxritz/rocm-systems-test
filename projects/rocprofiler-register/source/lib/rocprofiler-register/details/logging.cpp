@@ -34,8 +34,10 @@
 #include <string_view>
 #include <unordered_map>
 
-#include <sys/types.h>
-#include <unistd.h>
+#if !defined(_WIN32)
+#    include <sys/types.h>
+#    include <unistd.h>
+#endif
 
 namespace rocprofiler_register
 {
@@ -103,6 +105,9 @@ init_logging(std::string_view env_prefix, logging_config cfg = logging_config{})
     static auto _once = std::once_flag{};
     std::call_once(_once, [env_prefix, &cfg]() {
         auto get_argv0 = []() {
+#if defined(_WIN32)
+            return win32_process_path();
+#else
             auto ifs  = std::ifstream{ "/proc/self/cmdline" };
             auto sarg = std::string{};
             while(ifs && !ifs.eof())
@@ -111,6 +116,7 @@ init_logging(std::string_view env_prefix, logging_config cfg = logging_config{})
                 if(!sarg.empty()) break;
             }
             return sarg;
+#endif
         };
 
         auto to_lower = [](std::string val) {

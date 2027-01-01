@@ -47,10 +47,43 @@
     ((10000 * ROCPROFILER_REGISTER_VERSION_MAJOR) +                                      \
      (100 * ROCPROFILER_REGISTER_VERSION_MINOR) + ROCPROFILER_REGISTER_VERSION_PATCH)
 
-#define ROCPROFILER_REGISTER_ATTRIBUTE(...)   __attribute__((__VA_ARGS__))
+#if defined(_WIN32)
+// MSVC and clang-cl use PE/COFF storage classes rather than ELF visibility
+// attributes. Client import functions are exported explicitly in
+// rocprofiler-register.h; the register's own C entry points use PUBLIC_API.
+#    define ROCPROFILER_REGISTER_ATTRIBUTE(...)
+#    define ROCPROFILER_REGISTER_VISIBILITY(MODE)
+#    if defined(rocprofiler_register_EXPORTS) || defined(ROCPROFILER_REGISTER_EXPORTS)
+#        define ROCPROFILER_REGISTER_PUBLIC_API __declspec(dllexport)
+#    else
+#        define ROCPROFILER_REGISTER_PUBLIC_API __declspec(dllimport)
+#    endif
+#    define ROCPROFILER_REGISTER_HIDDEN_API
+#    define ROCPROFILER_REGISTER_INTERNAL_API
+#    define ROCPROFILER_REGISTER_INLINE             __forceinline
+#    define ROCPROFILER_REGISTER_NOINLINE           __declspec(noinline)
+#    define ROCPROFILER_REGISTER_HOT
+#    define ROCPROFILER_REGISTER_COLD
+#    define ROCPROFILER_REGISTER_CONST
+#    define ROCPROFILER_REGISTER_PURE
+#    define ROCPROFILER_REGISTER_WEAK
+#    define ROCPROFILER_REGISTER_PACKED
+#    define ROCPROFILER_REGISTER_PACKED_ALIGN(VAL)  __declspec(align(VAL))
+#    define ROCPROFILER_REGISTER_LIKELY(...)        (__VA_ARGS__)
+#    define ROCPROFILER_REGISTER_UNLIKELY(...)      (__VA_ARGS__)
+#    define ROCPROFILER_REGISTER_STRINGIZE(X)       ROCPROFILER_REGISTER_STRINGIZE2(X)
+#    define ROCPROFILER_REGISTER_STRINGIZE2(X)      #X
+#    define ROCPROFILER_REGISTER_LINESTR            ROCPROFILER_REGISTER_STRINGIZE(__LINE__)
+#    define ROCPROFILER_REGISTER_ESC(...)           __VA_ARGS__
+#    if defined(__cplusplus) && !defined(ROCPROFILER_REGISTER_FOLD_EXPRESSION)
+#        define ROCPROFILER_REGISTER_FOLD_EXPRESSION(...) ((__VA_ARGS__), ...)
+#    endif
+#else
+#    define ROCPROFILER_REGISTER_ATTRIBUTE(...) __attribute__((__VA_ARGS__))
+#endif
 #define ROCPROFILER_REGISTER_PP_COMBINE(X, Y) X##Y
 
-#if defined(rocprofiler_register_EXPORTS)
+#if !defined(_WIN32) && defined(rocprofiler_register_EXPORTS)
 // only defined in build tree
 #    define ROCPROFILER_REGISTER_VISIBILITY(MODE)                                        \
         ROCPROFILER_REGISTER_ATTRIBUTE(visibility(MODE))
@@ -95,7 +128,7 @@
 #            define ROCPROFILER_REGISTER_FOLD_EXPRESSION(...) ((__VA_ARGS__), ...)
 #        endif
 #    endif
-#else
+#elif !defined(_WIN32)
 #    define ROCPROFILER_REGISTER_VISIBILITY(MODE)
 #    define ROCPROFILER_REGISTER_PUBLIC_API
 #    define ROCPROFILER_REGISTER_HIDDEN_API

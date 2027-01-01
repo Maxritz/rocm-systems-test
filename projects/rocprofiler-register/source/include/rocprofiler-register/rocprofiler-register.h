@@ -215,18 +215,27 @@ rocprofiler_register_iterate_registration_info(
 /// @brief Helper macro for declaring a visible import symbol for rocprofiler-register
 /// which returns the version.
 ///
+#if defined(_WIN32)
+#    define ROCPROFILER_REGISTER_IMPORT_FUNC_EXPORT __declspec(dllexport)
+#else
+#    define ROCPROFILER_REGISTER_IMPORT_FUNC_EXPORT                                      \
+        ROCPROFILER_REGISTER_ATTRIBUTE(visibility("default"))
+#endif
+
 #ifdef __cplusplus
 #    define ROCPROFILER_REGISTER_DEFINE_IMPORT(NAME, VERSION)                            \
         extern "C" {                                                                     \
-        uint32_t ROCPROFILER_REGISTER_IMPORT_FUNC(NAME)()                                \
-            ROCPROFILER_REGISTER_ATTRIBUTE(visibility("default"));                       \
+        ROCPROFILER_REGISTER_IMPORT_FUNC_EXPORT uint32_t                                 \
+        ROCPROFILER_REGISTER_IMPORT_FUNC(NAME)();                                        \
                                                                                          \
-        uint32_t ROCPROFILER_REGISTER_IMPORT_FUNC(NAME)() { return VERSION; }            \
+        ROCPROFILER_REGISTER_IMPORT_FUNC_EXPORT uint32_t                                 \
+        ROCPROFILER_REGISTER_IMPORT_FUNC(NAME)() { return VERSION; }                     \
         }
 #else
 #    define ROCPROFILER_REGISTER_DEFINE_IMPORT(NAME, VERSION)                            \
-        uint32_t ROCPROFILER_REGISTER_IMPORT_FUNC(NAME)(void)                            \
-            ROCPROFILER_REGISTER_ATTRIBUTE(visibility("default"));                       \
+        ROCPROFILER_REGISTER_IMPORT_FUNC_EXPORT uint32_t                                 \
+        ROCPROFILER_REGISTER_IMPORT_FUNC(NAME)(void);                                    \
                                                                                          \
-        uint32_t ROCPROFILER_REGISTER_IMPORT_FUNC(NAME)(void) { return VERSION; }
+        ROCPROFILER_REGISTER_IMPORT_FUNC_EXPORT uint32_t                                 \
+        ROCPROFILER_REGISTER_IMPORT_FUNC(NAME)(void) { return VERSION; }
 #endif

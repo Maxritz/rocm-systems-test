@@ -31,12 +31,14 @@
 #include <string>
 #include <string_view>
 
-#include <dlfcn.h>
-#include <elf.h>
+#if !defined(_WIN32)
+#    include <dlfcn.h>
+#    include <elf.h>
+#    include <link.h>
+#    include <sys/types.h>
+#    include <unistd.h>
+#endif
 #include <fmt/format.h>
-#include <link.h>
-#include <sys/types.h>
-#include <unistd.h>
 
 namespace rocprofiler_register
 {
@@ -47,6 +49,7 @@ namespace
 const open_modes_vec_t default_link_open_modes = { (RTLD_LAZY | RTLD_NOLOAD) };
 }  // namespace
 
+#if !defined(_WIN32)
 std::vector<segment_address_ranges>
 get_segment_addresses(pid_t _pid)
 {
@@ -88,6 +91,20 @@ get_segment_addresses(pid_t _pid)
     }
     return _data;
 }
+#else
+std::vector<segment_address_ranges>
+get_segment_addresses()
+{
+    auto result = std::vector<segment_address_ranges>{};
+    for(const auto& module : win32_module_address_ranges())
+    {
+        auto& entry = result.emplace_back();
+        entry.filepath = module.filepath;
+        entry.ranges.push_back(address_range{ module.start, module.last });
+    }
+    return result;
+}
+#endif
 
 std::optional<std::string>
 get_linked_path(std::string_view _name, open_modes_vec_t&& _open_modes)
@@ -96,10 +113,13 @@ get_linked_path(std::string_view _name, open_modes_vec_t&& _open_modes)
 
     if(_open_modes.empty()) _open_modes = default_link_open_modes;
 
-    void* _handle = nullptr;
+    // string_view::data() is not required to be null-terminated. Keep an
+    // owning string alive for the duration of dlopen on both ELF and Win32.
+    const auto _name_string = std::string{ _name };
+    void*      _handle      = nullptr;
     for(auto _mode : _open_modes)
     {
-        _handle = dlopen(_name.data(), _mode);
+        _handle = dlopen(_name_string.c_str(), _mode);
         if(_handle) break;
     }
 
@@ -107,8 +127,8 @@ get_linked_path(std::string_view _name, open_modes_vec_t&& _open_modes)
     {
         auto             _result   = std::optional<std::string>{};
         struct link_map* _link_map = nullptr;
-        dlinfo(_handle, RTLD_DI_LINKMAP, &_link_map);
-        if(_link_map != nullptr && !std::string_view{ _link_map->l_name }.empty())
+        if(dlinfo(_handle, RTLD_DI_LINKMAP, &_link_map) == 0 && _link_map != nullptr &&
+           _link_map->l_name != nullptr && *_link_map->l_name != '\0')
         {
             _result = fs::absolute(fs::path{ _link_map->l_name }).string();
         }

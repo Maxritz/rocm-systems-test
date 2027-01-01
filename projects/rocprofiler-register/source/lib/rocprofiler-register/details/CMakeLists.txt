@@ -14,6 +14,9 @@ endif()
 configure_file(library_config.hpp.in ${CMAKE_CURRENT_BINARY_DIR}/library_config.hpp @ONLY)
 
 set(rocprofiler_register_details_sources dl.cpp logging.cpp utility.cpp)
+if(WIN32)
+    list(APPEND rocprofiler_register_details_sources platform/win32_compat.cpp)
+endif()
 
 set(rocprofiler_register_details_headers
     ${CMAKE_CURRENT_BINARY_DIR}/library_config.hpp environment.hpp dl.hpp filesystem.hpp
@@ -21,3 +24,6 @@ set(rocprofiler_register_details_headers
 
 target_sources(rocprofiler-register PRIVATE ${rocprofiler_register_details_sources}
                                             ${rocprofiler_register_details_headers})
+if(WIN32)
+    target_link_libraries(rocprofiler-register PRIVATE psapi)
+endif()
