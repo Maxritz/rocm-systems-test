@@ -21,12 +21,9 @@ endif()
 
 set(CMAKE_COLOR_DIAGNOSTICS ON)
 
-if(NOT UNIX OR APPLE)
-    message(
-        AUTHOR_WARNING
-        "rocprofiler-systems only supports Linux. Configure and/or build is likely to fail"
-    )
-endif()
+# Reports the host capability set (KFD/libdrm/perf_event/ptrace/ELF/GDS) and
+# forces off the options that cannot be satisfied on native Windows.
+include("${CMAKE_CURRENT_LIST_DIR}/cmake/PlatformSupport.cmake")
 
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" FULL_VERSION_STRING LIMIT_COUNT 1)
 string(REGEX REPLACE "(\n|\r)" "" FULL_VERSION_STRING "${FULL_VERSION_STRING}")
@@ -389,6 +386,8 @@ file(
 
 include(Formatting) # format target
 include(Packages) # finds third-party libraries
+
+rocprofiler_systems_platform_report()
 
 rocprofiler_systems_activate_clang_tidy()
 

@@ -1,5 +1,18 @@
 #
 #
+if(WIN32)
+    # These translation units include the Linux KFD UAPI headers
+    # (details/kfd_ioctl.h) and issue AMDKFD_IOC_* ioctls on /dev/kfd, which do
+    # not exist on native Windows. Agent discovery on Windows is provided by
+    # platform/windows (D3DKMT, optionally WKMI). Compiling this directory on
+    # Windows is expected to fail until a D3DKMT/AQL substitute implements the
+    # same surface -- see shared/amdgpu-windows-interop/WINDOWS_PORTING.md.
+    message(
+        WARNING
+            "rocprofiler-sdk: kfd/ requires Linux KFD ioctls and is not buildable on "
+            "native Windows yet (see WINDOWS_PORTING.md, 'rocprofiler-sdk - partial')")
+endif()
+
 set(ROCPROFILER_LIB_KFD_EVENT_SOURCES
     abi.cpp
     dlog_abi.cpp

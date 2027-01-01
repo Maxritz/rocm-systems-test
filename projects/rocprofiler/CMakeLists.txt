@@ -39,9 +39,45 @@ set(CMAKE_CXX_FLAGS_COVERAGE
     "${CMAKE_CXX_FLAGS_COVERAGE_INIT}"
     CACHE STRING "C++ flags for code coverage builds")
 
-# Build is not supported on Windows plaform
+# ---------------------------------------------------------------------------
+# Windows support
+# ---------------------------------------------------------------------------
+# The rocprofiler v1 runtime (src/) is built on interfaces that do not exist on
+# native Windows:
+#
+#   * KFD ioctls (AMDKFD_IOC_*) reached through /dev/kfd for queue, event and
+#     memory management,
+#   * libdrm/libdrm_amdgpu and the /dev/dri render nodes,
+#   * the perf-event based PC sampler and /proc based process discovery,
+#   * GDS (global data share) counter programming.
+#
+# A faithful port therefore requires a D3DKMT based replacement for the KFD
+# path (see projects/rocprofiler-sdk/source/lib/rocprofiler-sdk/platform/windows)
+# and cannot be produced by recompiling the existing runtime. Until that backend
+# is available here, Windows users can build the portable subset: the Python
+# tooling and the XML counter definitions that are installed as data.
+option(
+    ROCPROFILER_WINDOWS_PORTABLE_ONLY
+    "On Windows, build/install only platform-neutral tooling (no KFD runtime)"
+    OFF)
+
+set(ROCPROFILER_PORTABLE_ONLY_BUILD OFF)
 if(WIN32)
-    message(FATAL_ERROR "Windows build is not supported.")
+    set(ROCPROFILER_PORTABLE_ONLY_BUILD ON)
+    if(NOT ROCPROFILER_WINDOWS_PORTABLE_ONLY)
+        message(
+            FATAL_ERROR
+                "Windows build of the rocprofiler v1 runtime is not supported: "
+                "it requires KFD ioctls (/dev/kfd), libdrm and perf-event based "
+                "sampling, none of which exist on the Windows driver stack. "
+                "Reconfigure with -DROCPROFILER_WINDOWS_PORTABLE_ONLY=ON to "
+                "install the portable Python tooling and counter definitions, "
+                "or use rocprofiler-sdk / rocprofiler-compute on Windows.")
+    endif()
+    message(STATUS "rocprofiler: Windows portable-only build (no KFD runtime)")
+    set(ROCPROFILER_BUILD_TESTS OFF)
+    set(ROCPROFILER_BUILD_SAMPLES OFF)
+    set(ROCPROFILER_BUILD_CI OFF)
 endif()
 
 # Set module name and project name.
@@ -115,52 +151,57 @@ set(TEST_DIR "${ROOT_DIR}/test")
 # To set additional RUNPATH in libraries installed in /opt/rocm-ver/lib/roctracer
 set(ROCM_APPEND_PRIVLIB_RPATH "\$ORIGIN/..")
 
-find_package(
-    amd_comgr REQUIRED CONFIG
-    HINTS ${CMAKE_INSTALL_PREFIX}
-    PATHS ${ROCM_PATH}
-    PATH_SUFFIXES lib/cmake/amd_comgr)
-message(STATUS "Code Object Manager found at ${amd_comgr_DIR}.")
-link_libraries(amd_comgr)
+# The portable-only Windows build installs the Python tooling and XML counter
+# definitions only; the ROCm C++ development packages below are only needed by
+# the KFD/AQL based v1 runtime and are not available there.
+if(NOT ROCPROFILER_PORTABLE_ONLY_BUILD)
+    find_package(
+        amd_comgr REQUIRED CONFIG
+        HINTS ${CMAKE_INSTALL_PREFIX}
+        PATHS ${ROCM_PATH}
+        PATH_SUFFIXES lib/cmake/amd_comgr)
+    message(STATUS "Code Object Manager found at ${amd_comgr_DIR}.")
+    link_libraries(amd_comgr)
 
-find_package(Threads REQUIRED)
-find_package(
-    hsa-runtime64 REQUIRED CONFIG
-    HINTS ${CMAKE_INSTALL_PREFIX}
-    PATHS ${ROCM_PATH})
-find_package(
-    HIP REQUIRED CONFIG
-    HINTS ${CMAKE_INSTALL_PREFIX}
-    PATHS ${ROCM_PATH})
+    find_package(Threads REQUIRED)
+    find_package(
+        hsa-runtime64 REQUIRED CONFIG
+        HINTS ${CMAKE_INSTALL_PREFIX}
+        PATHS ${ROCM_PATH})
+    find_package(
+        HIP REQUIRED CONFIG
+        HINTS ${CMAKE_INSTALL_PREFIX}
+        PATHS ${ROCM_PATH})
 
-find_package(
-    Clang CONFIG
-    PATHS "${ROCM_PATH}"
-    PATH_SUFFIXES "llvm/lib/cmake/clang")
+    find_package(
+        Clang CONFIG
+        PATHS "${ROCM_PATH}"
+        PATH_SUFFIXES "llvm/lib/cmake/clang")
 
-if(NOT Clang_FOUND)
-    message(
-        FATAL_ERROR
-            "\
-The \"rocm-llvm-dev\" package is not installed. \
-Please install it for your OS distribution. e.g: for Ubuntu: \"sudo apt-get install rocm-llvm-dev\".\
-")
+    if(NOT Clang_FOUND)
+        message(
+            FATAL_ERROR
+                "\
+    The \"rocm-llvm-dev\" package is not installed. \
+    Please install it for your OS distribution. e.g: for Ubuntu: \"sudo apt-get install rocm-llvm-dev\".\
+    ")
+    endif()
+
+    find_library(NUMA NAME numa REQUIRED)
+    link_libraries(${NUMA})
+
+    get_property(
+        HSA_RUNTIME_INCLUDE_DIRECTORIES
+        TARGET hsa-runtime64::hsa-runtime64
+        PROPERTY INTERFACE_INCLUDE_DIRECTORIES)
+    find_file(
+        HSA_H hsa.h
+        PATHS ${HSA_RUNTIME_INCLUDE_DIRECTORIES}
+        PATH_SUFFIXES hsa
+        NO_DEFAULT_PATH REQUIRED)
+    get_filename_component(HSA_RUNTIME_INC_PATH ${HSA_H} DIRECTORY)
+    include_directories(${HSA_RUNTIME_INC_PATH})
 endif()
-
-find_library(NUMA NAME numa REQUIRED)
-link_libraries(${NUMA})
-
-get_property(
-    HSA_RUNTIME_INCLUDE_DIRECTORIES
-    TARGET hsa-runtime64::hsa-runtime64
-    PROPERTY INTERFACE_INCLUDE_DIRECTORIES)
-find_file(
-    HSA_H hsa.h
-    PATHS ${HSA_RUNTIME_INCLUDE_DIRECTORIES}
-    PATH_SUFFIXES hsa
-    NO_DEFAULT_PATH REQUIRED)
-get_filename_component(HSA_RUNTIME_INC_PATH ${HSA_H} DIRECTORY)
-include_directories(${HSA_RUNTIME_INC_PATH})
 
 if(NOT DEFINED LIBRARY_TYPE)
     set(LIBRARY_TYPE SHARED)
@@ -177,9 +218,10 @@ if(USE_GET_ROCM_PATH_API)
     message(STATUS "Enabled Use of getROCmInstallPath() API" )
 endif()
 
-# Protocol header lookup
+# Protocol header lookup. This is part of the C++ tracer, which the portable-only
+# Windows build does not compile.
 set(PROF_API_HEADER_NAME prof_protocol.h)
-if(USE_PROF_API EQUAL 1)
+if(USE_PROF_API EQUAL 1 AND NOT ROCPROFILER_PORTABLE_ONLY_BUILD)
     find_path(
         PROF_API_HEADER_DIR ${PROF_API_HEADER_NAME}
         HINTS ${PROF_API_HEADER_PATH}
@@ -199,28 +241,33 @@ endif()
 enable_testing()
 
 # Temporarily for CI to work
-set(ROCPROFILER_BUILD_TESTS ON)
-set(ROCPROFILER_BUILD_CI ON)
+if(NOT ROCPROFILER_PORTABLE_ONLY_BUILD)
+    set(ROCPROFILER_BUILD_TESTS ON)
+    set(ROCPROFILER_BUILD_CI ON)
+endif()
 
 if(ROCPROFILER_BUILD_CI)
     include(CTest)
 endif()
 
-# Build libraries
-add_subdirectory(src)
+# Build libraries / plugins / tests: all of these link the KFD-based runtime and
+# are therefore Linux-only for now.
+if(NOT WIN32)
+    add_subdirectory(src)
 
-# Build Plugins
-add_subdirectory(plugin)
+    # Build Plugins
+    add_subdirectory(plugin)
 
-if(ROCPROFILER_BUILD_SAMPLES)
-    # Build samples
-    add_subdirectory(samples)
-endif()
+    if(ROCPROFILER_BUILD_SAMPLES)
+        # Build samples
+        add_subdirectory(samples)
+    endif()
 
-if(ROCPROFILER_BUILD_TESTS)
-    # Build tests
-    add_subdirectory(test)
-    add_subdirectory(tests-v2)
+    if(ROCPROFILER_BUILD_TESTS)
+        # Build tests
+        add_subdirectory(test)
+        add_subdirectory(tests-v2)
+    endif()
 endif()
 
 # Installation and packaging
@@ -292,8 +339,9 @@ install(
     DESTINATION ${CMAKE_INSTALL_LIBDIR}/${ROCPROFILER_NAME}
     COMPONENT runtime)
 
-if(${LIBRARY_TYPE} STREQUAL SHARED)
-    # Packaging directives
+if(${LIBRARY_TYPE} STREQUAL SHARED AND NOT WIN32)
+    # Packaging directives. DEB/RPM/TGZ and ldconfig are Linux packaging paths;
+    # the Windows portable-only build ships a ZIP of the Python tooling.
     set(CPACK_GENERATOR "DEB" "RPM" "TGZ" CACHE STRING "CPACK GENERATOR DEB;RPM")
     set(ENABLE_LDCONFIG
         ON

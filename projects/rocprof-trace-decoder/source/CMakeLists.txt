@@ -23,8 +23,8 @@ if(NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Release)
 endif()
 
-# Default install prefix to /opt/rocm for ROCm projects (standalone build)
-if(NOT DEFINED TTD_ALL_VERSIONS AND CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
+# Default install prefix to /opt/rocm for ROCm projects (standalone UNIX build)
+if(NOT WIN32 AND NOT DEFINED TTD_ALL_VERSIONS AND CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
     set(CMAKE_INSTALL_PREFIX
         "/opt/rocm"
         CACHE PATH "Default ROCm install prefix" FORCE)
@@ -33,7 +33,13 @@ endif()
 include(CMakePackageConfigHelpers)
 find_package(Threads REQUIRED)
 
-if(NOT MSVC)
+if(MSVC)
+    # The SIMD quick-scan paths are GCC/Clang-only and already compile to a
+    # NOT_IMPLEMENTED stub on MSVC. No KFD, libdrm, or GDS dependencies exist
+    # in this library: it decodes SQTT traces offline from a memory buffer.
+    add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS
+                            ROCM_WINDOWS_NO_KFD=1 ROCM_WINDOWS_NO_GDS=1)
+else()
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fvisibility=hidden")
     set(CMAKE_C_FLAGS_RELEASE "${CMAKE_C_FLAGS_RELEASE} -O3")
     set(CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE} -O3")
@@ -191,9 +197,33 @@ target_compile_definitions(rocprof-trace-decoder-objects PRIVATE ROCPROF_TRACE_D
                                                                  ${TTD_VERSION_COMPILE_DEFS})
 set_target_properties(rocprof-trace-decoder-objects PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
+# On PE/COFF a single object library cannot serve both the DLL (dllexport) and
+# the static library (no dllexport). Compile a second object set for the static
+# library with ROCPROF_TRACE_DECODER_STATIC_LINK so consumers linking the
+# .lib never see inconsistent dll linkage.
+if(WIN32)
+    add_library(rocprof-trace-decoder-static-objects OBJECT ${ATT_DECODER_V3_FILES})
+    target_include_directories(
+        rocprof-trace-decoder-static-objects
+        PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+        PUBLIC $<BUILD_INTERFACE:${TTD_PROJECT_SOURCE_DIR}/include>)
+    if(TTD_DISASM_INCLUDE_DIRS)
+        target_include_directories(rocprof-trace-decoder-static-objects PRIVATE ${TTD_DISASM_INCLUDE_DIRS})
+    endif()
+    if(TTD_DISASM_COMPILE_DEFS)
+        target_compile_definitions(rocprof-trace-decoder-static-objects PRIVATE ${TTD_DISASM_COMPILE_DEFS})
+    endif()
+    target_compile_definitions(rocprof-trace-decoder-static-objects
+                               PRIVATE ROCPROF_TRACE_DECODER_STATIC_LINK ${TTD_VERSION_COMPILE_DEFS})
+    set_target_properties(rocprof-trace-decoder-static-objects PROPERTIES POSITION_INDEPENDENT_CODE ON)
+endif()
+
 option(ARCH_MODEL "Enable ARCH_MODEL stitcher path" OFF)
 if(ARCH_MODEL)
     target_compile_definitions(rocprof-trace-decoder-objects PRIVATE ARCH_MODEL)
+    if(WIN32)
+        target_compile_definitions(rocprof-trace-decoder-static-objects PRIVATE ARCH_MODEL)
+    endif()
 endif()
 
 # --- Shared library (installed) ---
@@ -225,6 +255,7 @@ set_target_properties(
                SOVERSION ${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}
                EXPORT_NAME rocprof-trace-decoder
                INSTALL_RPATH "\$ORIGIN;\$ORIGIN/llvm/lib"
+               RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
                LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib"
                ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
 
@@ -233,8 +264,16 @@ set_target_properties(
 # Same PUBLIC propagation rationale as the shared lib. The static target is
 # additionally exported into the build-tree CMake package below so consumers
 # (e.g. RCV) can link against it directly without an install step.
-add_library(rocprof-trace-decoder-static STATIC $<TARGET_OBJECTS:rocprof-trace-decoder-objects>)
+if(WIN32)
+    add_library(rocprof-trace-decoder-static STATIC
+                $<TARGET_OBJECTS:rocprof-trace-decoder-static-objects>)
+else()
+    add_library(rocprof-trace-decoder-static STATIC $<TARGET_OBJECTS:rocprof-trace-decoder-objects>)
+endif()
 target_include_directories(rocprof-trace-decoder-static PUBLIC $<BUILD_INTERFACE:${TTD_PROJECT_SOURCE_DIR}/include>)
+if(WIN32)
+    target_compile_definitions(rocprof-trace-decoder-static PUBLIC ROCPROF_TRACE_DECODER_STATIC_LINK)
+endif()
 if(TTD_DISASM_INCLUDE_DIRS)
     target_include_directories(rocprof-trace-decoder-static PUBLIC ${TTD_DISASM_INCLUDE_DIRS})
 endif()
@@ -253,7 +292,9 @@ set_target_properties(rocprof-trace-decoder-static PROPERTIES OUTPUT_NAME ${_td_
                                                               ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
 
 # --- Sanitized shared library (test-only, not installed) ---
-if(DEFINED BUILD_TESTS AND BUILD_TESTS)
+# -fsanitize=address,undefined is a GCC/Clang option; MSVC's /fsanitize=address
+# has no UBSan counterpart, so the sanitized test library is UNIX-only.
+if(NOT MSVC AND DEFINED BUILD_TESTS AND BUILD_TESTS)
     add_library(rocprof-trace-decoder-sanitized SHARED ${ATT_DECODER_V3_FILES})
     target_include_directories(
         rocprof-trace-decoder-sanitized

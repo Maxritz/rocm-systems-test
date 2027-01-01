@@ -23,12 +23,19 @@
 add_library(rocprofiler-build-flags INTERFACE)
 add_library(rocprofiler::build-flags ALIAS rocprofiler-build-flags)
 
-target_compile_options(
-    rocprofiler-build-flags
-    INTERFACE $<$<COMPILE_LANGUAGE:C,CXX>:-W -Wall -Wextra -Wno-unused-parameter>
-              $<$<COMPILE_LANGUAGE:CXX>:-fms-extensions>
-              $<$<COMPILE_LANGUAGE:CXX>:$<$<CXX_COMPILER_ID:Clang>:-ferror-limit=1000000>>
-    )
+if(MSVC)
+    target_compile_options(
+        rocprofiler-build-flags
+        INTERFACE $<$<COMPILE_LANGUAGE:C,CXX>:/W4 /wd4068>
+                  $<$<COMPILE_LANGUAGE:CXX>:/EHsc>)
+else()
+    target_compile_options(
+        rocprofiler-build-flags
+        INTERFACE $<$<COMPILE_LANGUAGE:C,CXX>:-W -Wall -Wextra -Wno-unused-parameter>
+                  $<$<COMPILE_LANGUAGE:CXX>:-fms-extensions>
+                  $<$<COMPILE_LANGUAGE:CXX>:$<$<CXX_COMPILER_ID:Clang>:-ferror-limit=1000000>>
+        )
+endif()
 target_compile_definitions(rocprofiler-build-flags INTERFACE NEW_TRACE_API=1)
 
 # Enable debug trace
@@ -45,12 +52,15 @@ if(NOT DEFINED ROCM_PATH)
     set(ROCM_PATH "/opt/rocm"  CACHE STRING "Default ROCM installation directory")
 endif()
 
-# Find hsa-runtime
-find_package(
-    hsa-runtime64 CONFIG REQUIRED
-    HINTS ${CMAKE_PREFIX_PATH}
-    PATHS ${ROCM_PATH}
-    PATH_SUFFIXES lib/cmake/hsa-runtime64)
+# Find hsa-runtime (the portable-only Windows build does not build the v1
+# runtime and therefore does not need HSA or aqlprofile).
+if(NOT ROCPROFILER_PORTABLE_ONLY_BUILD)
+    find_package(
+        hsa-runtime64 CONFIG REQUIRED
+        HINTS ${CMAKE_PREFIX_PATH}
+        PATHS ${ROCM_PATH}
+        PATH_SUFFIXES lib/cmake/hsa-runtime64)
+endif()
 
 # Include path: /opt/rocm-ver/include. Go up one level to get ROCm  path
 get_filename_component(ROCM_ROOT_DIR ${ROCM_PATH}/include DIRECTORY)
@@ -68,9 +78,11 @@ if("${ROCM_ROOT_DIR}" STREQUAL "")
     message(FATAL_ERROR "ROCM_ROOT_DIR is not found.")
 endif()
 
-find_library(
-    HSA_AMD_AQLPROFILE_LIBRARY
-    NAMES hsa-amd-aqlprofile64
-    HINTS ${CMAKE_PREFIX_PATH}
-    PATHS ${ROCM_ROOT_DIR}
-    PATH_SUFFIXES lib REQUIRED)
+if(NOT ROCPROFILER_PORTABLE_ONLY_BUILD)
+    find_library(
+        HSA_AMD_AQLPROFILE_LIBRARY
+        NAMES hsa-amd-aqlprofile64
+        HINTS ${CMAKE_PREFIX_PATH}
+        PATHS ${ROCM_ROOT_DIR}
+        PATH_SUFFIXES lib REQUIRED)
+endif()

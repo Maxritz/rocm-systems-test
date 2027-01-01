@@ -13,13 +13,50 @@ include(rocprofiler_utilities)
 
 target_compile_definitions(rocprofiler-sdk-build-flags INTERFACE $<$<CONFIG:DEBUG>:DEBUG>)
 
+# ----------------------------------------------------------------------------------------#
+# Platform capability layer
+#
+# shared/amdgpu-windows-interop describes what the host can do (KFD, libdrm,
+# perf_event, GDS, D3DKMT). On native Windows KFD/libdrm/perf_event/GDS are all
+# unavailable and agent discovery uses the D3DKMT backend, so the macros are
+# published to every consumer of the build flags.
+# ----------------------------------------------------------------------------------------#
+
+get_filename_component(
+    _rocm_windows_interop_dir
+    "${PROJECT_SOURCE_DIR}/../../shared/amdgpu-windows-interop"
+    ABSOLUTE)
+
+if(EXISTS "${_rocm_windows_interop_dir}/include/rocm_windows_caps.h")
+    include("${_rocm_windows_interop_dir}/cmake/RocmWindowsPort.cmake")
+    rocm_windows_port_interface()
+    target_link_libraries(rocprofiler-sdk-build-flags
+                          INTERFACE rocm::windows-port-flags)
+    message(STATUS "rocprofiler-sdk: using shared capability layer "
+                   "${_rocm_windows_interop_dir}")
+else()
+    message(
+        STATUS
+            "rocprofiler-sdk: shared capability layer not found, "
+            "falling back to built-in platform macros")
+    if(WIN32)
+        target_compile_definitions(
+            rocprofiler-sdk-build-flags INTERFACE ROCM_WINDOWS_PORT=1
+                                                ROCM_WINDOWS_NO_KFD=1 ROCM_WINDOWS_NO_GDS=1)
+    endif()
+endif()
+
 if(ROCPROFILER_BUILD_CI)
     rocprofiler_target_compile_definitions(rocprofiler-sdk-build-flags
                                            INTERFACE ROCPROFILER_CI)
 endif()
 
 if(ROCPROFILER_BUILD_CODECOV)
-    target_link_libraries(rocprofiler-sdk-build-flags INTERFACE gcov)
+    # gcov/--coverage are GCC/Clang facilities; MSVC uses /GL + a different
+    # profile runtime and is not supported by this path.
+    if(NOT WIN32)
+        target_link_libraries(rocprofiler-sdk-build-flags INTERFACE gcov)
+    endif()
 endif()
 
 # ----------------------------------------------------------------------------------------#
@@ -41,7 +78,9 @@ foreach(_TYPE dl rt)
             rocprofiler_target_compile_definitions(rocprofiler-sdk-${_TYPE}
                                                    INTERFACE ROCPROFILER_${_TYPE_UC}=1)
             target_link_libraries(rocprofiler-sdk-${_TYPE} INTERFACE ${${_TYPE}_LIBRARY})
-            if("${_TYPE}" STREQUAL "dl" AND NOT ROCPROFILER_ENABLE_CLANG_TIDY)
+            if("${_TYPE}" STREQUAL "dl"
+               AND NOT ROCPROFILER_ENABLE_CLANG_TIDY
+               AND NOT WIN32)
                 # This instructs the linker to add all symbols, not only used ones, to the
                 # dynamic symbol table. This option is needed for some uses of dlopen or
                 # to allow obtaining backtraces from within a program.

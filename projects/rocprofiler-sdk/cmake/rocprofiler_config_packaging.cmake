@@ -4,6 +4,16 @@
 
 include(CPackComponent)
 
+if(WIN32)
+    # DEB/RPM/STGZ generators do not exist on native Windows. Produce a relocatable
+    # ZIP plus an NSIS installer, which is what the ROCm Windows SDK ships.
+    set(CPACK_GENERATOR
+        "ZIP" "NSIS"
+        CACHE STRING "" FORCE)
+    set(CPACK_NSIS_DISPLAY_NAME "ROCm Profiler SDK")
+    set(CPACK_NSIS_PACKAGE_NAME "${PROJECT_NAME}")
+endif()
+
 function(rocprofiler_set_package_depends _VARIABLE _VALUE _INFO _REPLACE_PARENTHESIS)
     string(REPLACE ";" ", " _DEPENDS "${_VALUE}")
     if(_REPLACE_PARENTHESIS)

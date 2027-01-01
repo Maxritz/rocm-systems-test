@@ -26,8 +26,14 @@
 #include "trace_decoder_types.h"
 
 #ifndef ROCPROF_TRACE_DECODER_API
-#    if defined(_WIN32) && defined(ROCPROF_TRACE_DECODER_BUILDING_LIBRARY)
-#        define ROCPROF_TRACE_DECODER_API __declspec(dllexport)
+#    if defined(_WIN32)
+#        if defined(ROCPROF_TRACE_DECODER_STATIC_LINK)
+#            define ROCPROF_TRACE_DECODER_API
+#        elif defined(ROCPROF_TRACE_DECODER_BUILDING_LIBRARY)
+#            define ROCPROF_TRACE_DECODER_API __declspec(dllexport)
+#        else
+#            define ROCPROF_TRACE_DECODER_API
+#        endif
 #    elif defined(__GNUC__) && defined(ROCPROF_TRACE_DECODER_BUILDING_LIBRARY)
 #        define ROCPROF_TRACE_DECODER_API __attribute__((visibility("default")))
 #    else

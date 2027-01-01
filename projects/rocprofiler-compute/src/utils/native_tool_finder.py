@@ -5,6 +5,10 @@ from pathlib import Path
 from typing import List, Optional
 
 from utils.logger import console_debug, console_log
+from utils.platform_support import (
+    get_capabilities,
+    native_tool_library_name,
+)
 from utils.utils_common import capture_subprocess_output
 
 _INSTALLED_LIB_ARTIFACT_GLOB = "lib*/rocprofiler-compute/{artifact_name}"
@@ -43,17 +47,30 @@ class NativeToolFinder:
     sources_dir_name = "lib"
     sources_build_subdir_name = "_build"
     sources_bin_subdir_name = "lib"
-    lib_name = "librocprofiler-compute-tool.so"
+    lib_name = native_tool_library_name()
 
     def __init__(self, root_path: Path) -> None:
         console_debug(f"Searching for {self.lib_name}.")
         console_debug(f"ROCm Compute root directory: {root_path}")
+
+        caps = get_capabilities()
+        console_debug(f"Host platform capabilities: {caps.platform_name}")
 
         self.root_path = root_path
         self.sources_path = root_path / self.sources_dir_name
         self.build_path = self.sources_path / self.sources_build_subdir_name
 
     def get_artifact_path(self) -> Path:
+        caps = get_capabilities()
+        if not caps.elf_tooling:
+            # The native collector links libdw and parses ELF code objects from
+            # /dev/kfd queues; neither exists on native Windows. Raising here
+            # lets profiler_base fall back to the rocprofv3 CLI profiler.
+            raise RuntimeError(
+                f"{self.lib_name} is not available on "
+                f"{caps.platform_name}: {caps.describe_missing('elf_tooling')}. "
+                "Falling back to the rocprofv3 profiler."
+            )
         artifact_path = self._find_installed_artifact()
         if not artifact_path:
             artifact_path = self._build_artifact()

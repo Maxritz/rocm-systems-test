@@ -22,7 +22,17 @@ if(DEFINED ENV{CPACK_PACKAGE_FILE_NAME})
 endif()
 
 if(NOT DEFINED CPACK_GENERATOR)
-    set(CPACK_GENERATOR "STGZ" "DEB" "RPM" "TGZ")
+    if(WIN32)
+        set(CPACK_GENERATOR "ZIP" "NSIS")
+    else()
+        set(CPACK_GENERATOR "STGZ" "DEB" "RPM" "TGZ")
+    endif()
+endif()
+
+if(WIN32)
+    set(CPACK_NSIS_DISPLAY_NAME "ROCprof Trace Decoder")
+    set(CPACK_NSIS_PACKAGE_NAME "${PROJECT_NAME}")
+    set(CPACK_NSIS_INSTALL_ROOT "$PROGRAMFILES64\\AMD\\ROCm")
 endif()
 
 set(CPACK_PACKAGE_VERSION

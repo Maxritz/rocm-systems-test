@@ -1,0 +1,113 @@
+name: profiler Windows port CI
+run-name: profiler-windows-port-ci
+
+# Builds and tests the parts of the profiler stack that are portable to native
+# Windows today. See shared/amdgpu-windows-interop/WINDOWS_PORTING.md for the
+# per-project status; Linux-only components (KFD ioctls, libdrm, perf_event,
+# ptrace attach, GDS counters, ELF/Dyninst tooling) are excluded by design.
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - develop
+    paths:
+      - '.github/workflows/profiler-windows-port-ci.yml'
+      - 'shared/amdgpu-windows-interop/**'
+      - 'projects/rocprof-trace-decoder/**'
+      - 'projects/rocprofiler-compute/src/utils/platform_support.py'
+      - 'projects/rocprofiler-compute/tests/unit/utils/test_platform_support.py'
+  pull_request:
+    branches:
+      - develop
+    paths:
+      - '.github/workflows/profiler-windows-port-ci.yml'
+      - 'shared/amdgpu-windows-interop/**'
+      - 'projects/rocprof-trace-decoder/**'
+      - 'projects/rocprofiler-compute/src/utils/platform_support.py'
+      - 'projects/rocprofiler-compute/tests/unit/utils/test_platform_support.py'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  capability-layer:
+    name: ${{ matrix.os }} / ${{ matrix.name }} / capability layer
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            name: msvc
+          - os: ubuntu-22.04
+            name: gcc
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: >
+          cmake -S shared/amdgpu-windows-interop -B build-interop
+          -DBUILD_TESTS=ON
+          -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build-interop --config Release --parallel
+
+      - name: Test
+        run: ctest --test-dir build-interop -C Release --output-on-failure
+
+  trace-decoder:
+    name: windows-2022 / msvc / trace decoder
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        # Integration tests need POSIX shell scripts and are forced off on
+        # Windows; the GTest unit suite is what is exercised here.
+        run: >
+          cmake -S projects/rocprof-trace-decoder -B build-ttd
+          -G "Visual Studio 17 2022" -A x64
+          -DBUILD_TESTS=ON
+          -DBUILD_UNIT_TESTS=ON
+          -DBUILD_PYTHON=OFF
+          -DDISABLE_COMGR=ON
+          -DBUILD_INTEGRATION_TESTS=OFF
+
+      - name: Build
+        run: cmake --build build-ttd --config Release --parallel
+
+      - name: Test
+        run: ctest --test-dir build-ttd -C Release --output-on-failure
+
+  compute-python:
+    name: ${{ matrix.os }} / compute platform layer
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, ubuntu-22.04]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install test deps
+        run: python -m pip install pytest numpy pandas pyyaml
+
+      - name: Run platform support tests
+        working-directory: projects/rocprofiler-compute
+        # --noconftest avoids the GPU/vendored-pyyaml fixtures; these tests are
+        # pure host-capability checks.
+        run: >
+          python -m pytest tests/unit/utils/test_platform_support.py -q --noconftest

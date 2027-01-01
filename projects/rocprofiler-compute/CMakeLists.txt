@@ -4,8 +4,16 @@ cmake_minimum_required(VERSION 3.21 FATAL_ERROR)
 set(ROCM_SYSTEMS_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../..")
 
 # Set cmake_prefix_path for searching, ROCM_PATH if avail otherwise default to general rocm install path
-set(CMAKE_PREFIX_PATH $ENV{ROCM_PATH} "/opt/rocm/")
+if(WIN32)
+    # Native Windows ROCm installs live under Program Files; /opt/rocm does not
+    # exist and must not be probed (it would only slow down find_package()).
+    set(ROCM_DEFAULT_INSTALL_PREFIX "$ENV{ProgramFiles}/AMD/ROCm")
+else()
+    set(ROCM_DEFAULT_INSTALL_PREFIX "/opt/rocm/")
+endif()
+set(CMAKE_PREFIX_PATH $ENV{ROCM_PATH} "${ROCM_DEFAULT_INSTALL_PREFIX}")
 message(STATUS "ROCM_PATH: $ENV{ROCM_PATH}")
+message(STATUS "ROCm default install prefix: ${ROCM_DEFAULT_INSTALL_PREFIX}")
 
 if(
     CMAKE_SOURCE_DIR STREQUAL CMAKE_BINARY_DIR
@@ -80,7 +88,9 @@ configure_file(
 
 set(CMAKE_BUILD_TYPE "Release")
 if(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
-    set(CMAKE_INSTALL_PREFIX "/opt/rocm" CACHE PATH "default install path" FORCE)
+    set(CMAKE_INSTALL_PREFIX
+        "${ROCM_DEFAULT_INSTALL_PREFIX}"
+        CACHE PATH "default install path" FORCE)
 endif()
 message(STATUS "Installation path: ${CMAKE_INSTALL_PREFIX}")
 
@@ -102,8 +112,15 @@ message(
 # For build-time checks, use ${Python3_EXECUTABLE} (absolute path from find_package)
 # For runtime tests (add_test), use portable command that resolves from PATH
 # This allows tests to work when build/install folders are moved to different machines
+if(WIN32)
+    # The Windows Python launcher is `py -3` (or `python`); there is no
+    # `python3` shim in a stock install.
+    set(_default_python_test_command "py;-3")
+else()
+    set(_default_python_test_command "python3")
+endif()
 set(PYTHON_TEST_COMMAND
-    "python3"
+    "${_default_python_test_command}"
     CACHE STRING
     "Python command for running tests (portable)"
 )
@@ -123,14 +140,22 @@ message(STATUS "Modulefile install path: ${MOD_INSTALL_PATH}")
 
 set(moduleFileTemplate "rocprofcompute.lua.in")
 
-configure_file(
-    ${PROJECT_SOURCE_DIR}/cmake/${moduleFileTemplate}
-    ${PROJECT_BINARY_DIR}/${MOD_INSTALL_PATH}/${ROCPROFCOMPUTE_FULL_VERSION}.lua
-    @ONLY
-)
+if(WIN32)
+    # Environment modules (lmod/lua) are a POSIX cluster facility; there is no
+    # supported modulefile location on native Windows.
+    message(STATUS "Skipping environment-module file generation on Windows")
+    set(BUILD_MODULEFILE OFF)
+else()
+    set(BUILD_MODULEFILE ON)
+    configure_file(
+        ${PROJECT_SOURCE_DIR}/cmake/${moduleFileTemplate}
+        ${PROJECT_BINARY_DIR}/${MOD_INSTALL_PATH}/${ROCPROFCOMPUTE_FULL_VERSION}.lua
+        @ONLY
+    )
+endif()
 
 # Thera mods
-if(LOCALHOST MATCHES "TheraS01|.*\.thera\.amd\.com|thera-hn")
+if(BUILD_MODULEFILE AND LOCALHOST MATCHES "TheraS01|.*\.thera\.amd\.com|thera-hn")
     list(APPEND CMAKE_MESSAGE_INDENT "  ")
     message(STATUS "Using thera-specific modulefile modification")
     file(READ ${PROJECT_SOURCE_DIR}/cmake/modfile.thera.mod mod_additions)
@@ -227,7 +252,18 @@ endif()
 # -------------------
 # Setup tool library
 # -------------------
-add_subdirectory(src/lib)
+# The native counter-collection library links libdw (ELF) and pkg-config based
+# ROCm dependencies; neither is available for a native MSVC build yet. Windows
+# builds of rocprofiler-compute use the rocprofv3 CLI profiler instead.
+if(WIN32)
+    message(
+        STATUS
+        "Skipping native counter-collection library on Windows "
+        "(libdw/ELF tooling unavailable); rocprofv3 CLI will be used"
+    )
+else()
+    add_subdirectory(src/lib)
+endif()
 
 # ---------------------------
 # Profile mode import guard
@@ -1662,18 +1698,24 @@ install(
     PATTERN "sphinx" EXCLUDE
     PATTERN "_templates" EXCLUDE
 )
-# modulefile
-install(
-    FILES ${PROJECT_BINARY_DIR}/${MOD_INSTALL_PATH}/${ROCPROFCOMPUTE_FULL_VERSION}.lua
-    DESTINATION ${MOD_INSTALL_PATH}
-    COMPONENT main
-)
+# modulefile (POSIX cluster environments only)
+if(BUILD_MODULEFILE)
+    install(
+        FILES
+            ${PROJECT_BINARY_DIR}/${MOD_INSTALL_PATH}/${ROCPROFCOMPUTE_FULL_VERSION}.lua
+        DESTINATION ${MOD_INSTALL_PATH}
+        COMPONENT main
+    )
+endif()
 
 # Install librocprofiler-compute-tool.so and the generic Torch collector.
-install(
-    TARGETS rocprofiler-compute-tool
-    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}/rocprofiler-compute COMPONENT main
-)
+if(TARGET rocprofiler-compute-tool)
+    install(
+        TARGETS rocprofiler-compute-tool
+        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}/rocprofiler-compute
+        COMPONENT main
+    )
+endif()
 # The collector builds without PyTorch and is loaded through its plain-C ABI.
 # The loader searches lib/rocprofiler-compute/ for the generic artifact.
 if(TARGET torch-trace-collector-module)
@@ -1772,7 +1814,12 @@ message(STATUS "Install tests: ${INSTALL_TESTS}")
 set(PKG_MAINTAINER_NM "rocprofiler compute support")
 set(PKG_MAINTAINER_EMAIL "dl.omnitools@amd.com")
 message(STATUS "Packaging config...")
-set(CPACK_GENERATOR "DEB" "RPM" CACHE STRING "")
+if(WIN32)
+    # DEB/RPM are not produced on Windows; ship a ZIP plus an NSIS installer.
+    set(CPACK_GENERATOR "ZIP" "NSIS" CACHE STRING "")
+else()
+    set(CPACK_GENERATOR "DEB" "RPM" CACHE STRING "")
+endif()
 set(CPACK_PACKAGE_NAME "${PROJECT_NAME}" CACHE STRING "")
 set(CPACK_PACKAGE_CONTACT
     "https://github.com/ROCm/rocm-systems/tree/develop/projects/rocprofiler-compute"
@@ -1794,12 +1841,19 @@ set(CPACK_PACKAGE_VERSION
     "${CPACK_PACKAGE_VERSION_MAJOR}.${CPACK_PACKAGE_VERSION_MINOR}.${CPACK_PACKAGE_VERSION_PATCH}"
 )
 
-# RPM package specific variables
-set(CPACK_RPM_PACKAGE_LICENSE "MIT")
-set(CPACK_RPM_COMPONENT_INSTALL ON)
-set(CPACK_RPM_PACKAGE_RELEASE_DIST ON)
-set(CPACK_RPM_FILE_NAME "RPM-DEFAULT")
-set(CPACK_RPM_SPEC_MORE_DEFINE "%undefine __brp_mangle_shebangs")
+# RPM package specific variables (ignored by the ZIP/NSIS generators)
+if(NOT WIN32)
+    set(CPACK_RPM_PACKAGE_LICENSE "MIT")
+    set(CPACK_RPM_COMPONENT_INSTALL ON)
+    set(CPACK_RPM_PACKAGE_RELEASE_DIST ON)
+    set(CPACK_RPM_FILE_NAME "RPM-DEFAULT")
+    set(CPACK_RPM_SPEC_MORE_DEFINE "%undefine __brp_mangle_shebangs")
+endif()
+
+if(WIN32)
+    set(CPACK_NSIS_DISPLAY_NAME "ROCm Compute Profiler")
+    set(CPACK_NSIS_PACKAGE_NAME "${PROJECT_NAME}")
+endif()
 
 if(DEFINED CPACK_PACKAGING_INSTALL_PREFIX)
     set(CPACK_RPM_EXCLUDE_FROM_AUTO_FILELIST_ADDITION "${CPACK_PACKAGING_INSTALL_PREFIX}")

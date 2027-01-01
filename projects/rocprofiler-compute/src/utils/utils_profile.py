@@ -3,7 +3,6 @@
 
 import csv
 import ctypes
-import fcntl
 import importlib
 import os
 import pkgutil
@@ -16,6 +15,16 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Dict, Generator, List, Optional, Tuple, Union, cast
 
+try:  # POSIX advisory locking
+    import fcntl
+except ImportError:  # pragma: no cover - native Windows
+    fcntl = None  # type: ignore[assignment]
+
+try:  # Windows byte-range locking fallback
+    import msvcrt
+except ImportError:  # pragma: no cover - POSIX
+    msvcrt = None  # type: ignore[assignment]
+
 import config
 import utils.utils_profile_csv as csv_ops
 from ml_api_tracing.profiling.storage import save_ml_api_trace_inputs
@@ -27,6 +36,7 @@ from utils.logger import (
     console_warning,
     demarcate,
 )
+from utils.platform_support import sdk_library_name
 from utils.utils_common import (
     NATIVE_AGENTS_PREFIX,
     NATIVE_COUNTERS_PREFIX,
@@ -130,7 +140,7 @@ def find_attach_tool_library(pid: int) -> Optional[str]:
     if attach_library_dir is None:
         return None
     tool_path = Path(
-        attach_library_dir, "rocprofiler-sdk", "librocprofiler-sdk-tool.so"
+        attach_library_dir, "rocprofiler-sdk", sdk_library_name("rocprofiler-sdk-tool")
     )
     target_root = PROCFS_ROOT / str(pid) / "root"
     resolved = resolve_rocm_library_path(str(target_root / tool_path.relative_to("/")))
@@ -148,14 +158,29 @@ def file_lock(
     """Hold an exclusive advisory lock on a shared, multi-user lock file."""
     fd, mode = _open_shared_lock_fd(lock_path)
     with os.fdopen(fd, mode, encoding="utf-8") as lock_handle:
-        try:
-            fcntl.flock(lock_handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            if wait_message:
-                print(wait_message, flush=True)
-            fcntl.flock(lock_handle, fcntl.LOCK_EX)  # blocking wait
-            if acquired_message:
-                print(acquired_message, flush=True)
+        if fcntl is not None:
+            try:
+                fcntl.flock(lock_handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                if wait_message:
+                    print(wait_message, flush=True)
+                fcntl.flock(lock_handle, fcntl.LOCK_EX)  # blocking wait
+                if acquired_message:
+                    print(acquired_message, flush=True)
+        elif msvcrt is not None:
+            # Windows has no flock(2). Advisory exclusivity maps onto the
+            # single-byte range lock that msvcrt exposes; the legacy LK_LOCK
+            # mode retries for ~10s and then raises.
+            try:
+                lock_handle.seek(0)
+                msvcrt.locking(lock_handle.fileno(), msvcrt.LK_NBLCK, 1)
+            except OSError:
+                if wait_message:
+                    print(wait_message, flush=True)
+                lock_handle.seek(0)
+                msvcrt.locking(lock_handle.fileno(), msvcrt.LK_LOCK, 1)
+                if acquired_message:
+                    print(acquired_message, flush=True)
         yield
 
 
