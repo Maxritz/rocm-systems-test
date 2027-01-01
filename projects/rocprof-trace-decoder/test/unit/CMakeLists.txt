@@ -196,8 +196,11 @@ endfunction()
 
 # Create test executables
 add_unit_test_executable(unit_tests "regular")
-add_unit_test_executable(unit_tests_asan "asan")
-add_unit_test_executable(unit_tests_ubsan "ubsan")
+if(NOT MSVC)
+    # AddressSanitizer/UBSan compiler flags above are GCC/Clang-specific.
+    add_unit_test_executable(unit_tests_asan "asan")
+    add_unit_test_executable(unit_tests_ubsan "ubsan")
+endif()
 
 add_executable(unit_tests_logging rdna_logging_test.cpp)
 target_include_directories(unit_tests_logging PRIVATE ${SRC_DIR} ${INC_DIR})
@@ -214,15 +217,17 @@ gtest_discover_tests(
     PROPERTIES LABELS "unit-tests;regular"
     TEST_PREFIX "regular/")
 
-gtest_discover_tests(
-    unit_tests_asan
-    PROPERTIES LABELS "unit-tests;asan"
-    TEST_PREFIX "asan/")
+if(NOT MSVC)
+    gtest_discover_tests(
+        unit_tests_asan
+        PROPERTIES LABELS "unit-tests;asan"
+        TEST_PREFIX "asan/")
 
-gtest_discover_tests(
-    unit_tests_ubsan
-    PROPERTIES LABELS "unit-tests;ubsan"
-    TEST_PREFIX "ubsan/")
+    gtest_discover_tests(
+        unit_tests_ubsan
+        PROPERTIES LABELS "unit-tests;ubsan"
+        TEST_PREFIX "ubsan/")
+endif()
 
 gtest_discover_tests(
     unit_tests_logging

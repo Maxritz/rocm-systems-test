@@ -46,6 +46,13 @@ if(UNIT_TESTS)
     add_subdirectory(unit)
 endif()
 
+if(BUILD_INTEGRATION_TESTS AND WIN32)
+    message(WARNING
+        "rocprof-trace-decoder integration tests require POSIX shell scripts "
+        "(unpack.sh/diff.sh) and are not supported on native Windows; disabling them.")
+    set(BUILD_INTEGRATION_TESTS OFF)
+endif()
+
 if(BUILD_INTEGRATION_TESTS)
     set(Python3_FIND_UNVERSIONED_NAMES LAST)
     find_package(

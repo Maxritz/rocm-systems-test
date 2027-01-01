@@ -297,9 +297,26 @@ rocprofiler_config_nolink_target(rocprofiler-sdk-hsakmt-nolink hsakmt::hsakmt)
 #
 # ----------------------------------------------------------------------------------------#
 
+# libdrm/libdrm_amdgpu talk to the /dev/dri render nodes and are Linux-only.
+# On native Windows there is nothing to find, so the DRM interface target stays
+# empty and the code paths that used it are compiled out via
+# ROCM_WINDOWS_HAS_LIBDRM=0 (see shared/amdgpu-windows-interop).
+if(WIN32)
+    message(
+        STATUS
+            "rocprofiler-sdk: libdrm is unavailable on Windows; "
+            "rocprofiler-sdk-drm stays an empty interface (ROCM_WINDOWS_HAS_LIBDRM=0)")
+    set(rocprofiler_sdk_have_libdrm OFF)
+else()
+    set(rocprofiler_sdk_have_libdrm ON)
+endif()
+
 find_package(PkgConfig)
 
-if(PkgConfig_FOUND)
+if(NOT rocprofiler_sdk_have_libdrm)
+    # Nothing to do: rocprofiler-sdk-drm was created as an empty INTERFACE
+    # target by rocprofiler_interfaces.cmake.
+elseif(PkgConfig_FOUND)
     pkg_check_modules(DRM REQUIRED IMPORTED_TARGET libdrm)
     pkg_check_modules(DRM_AMDGPU REQUIRED IMPORTED_TARGET libdrm_amdgpu)
 

@@ -14,6 +14,33 @@ include(rocprofiler_register_utilities)
 target_compile_definitions(rocprofiler-register-build-flags
                            INTERFACE $<$<CONFIG:DEBUG>:DEBUG>)
 
+# ----------------------------------------------------------------------------------------#
+# Platform capability layer
+#
+# The registration library itself never touches KFD, libdrm or GDS: it only
+# loads client libraries and exchanges attach/detach requests. It still publishes
+# the shared capability header so that clients and the Win32 dlopen shim agree
+# with rocprofiler-sdk about what the platform can do.
+# ----------------------------------------------------------------------------------------#
+
+get_filename_component(
+    _rocm_windows_interop_dir
+    "${PROJECT_SOURCE_DIR}/../../shared/amdgpu-windows-interop"
+    ABSOLUTE)
+
+if(EXISTS "${_rocm_windows_interop_dir}/include/rocm_windows_caps.h")
+    include("${_rocm_windows_interop_dir}/cmake/RocmWindowsPort.cmake")
+    rocm_windows_port_interface()
+    target_link_libraries(rocprofiler-register-build-flags
+                          INTERFACE rocm::windows-port-flags)
+elseif(WIN32)
+    target_compile_definitions(
+        rocprofiler-register-build-flags
+        INTERFACE ROCM_WINDOWS_PORT=1
+                  ROCM_WINDOWS_NO_KFD=1
+                  ROCM_WINDOWS_NO_GDS=1)
+endif()
+
 if(ROCPROFILER_REGISTER_BUILD_CI)
     rocprofiler_register_target_compile_definitions(rocprofiler-register-build-flags
                                                     INTERFACE ROCPROFILER_REGISTER_CI)

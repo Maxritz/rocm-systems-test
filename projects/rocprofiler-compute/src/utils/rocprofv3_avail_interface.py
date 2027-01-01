@@ -16,9 +16,14 @@ from types import ModuleType
 from typing import Any, Dict, List, Optional, Tuple
 
 from utils.logger import console_debug, console_error
+from utils.platform_support import is_windows
 from utils.utils_common import resolve_rocm_library_path
 
-LIBRARY_NAME = "librocprofv3-list-avail.so"
+# The availability library is a plain shared object on Linux and a DLL on
+# Windows; keep the name in one place so callers need no platform checks.
+LIBRARY_NAME = (
+    "rocprofv3-list-avail.dll" if is_windows() else "librocprofv3-list-avail.so"
+)
 
 # Set on every load: the library caches its PC sampling enumeration on first
 # use and dlopen will not re-init it, so an ungated first load is unrecoverable.

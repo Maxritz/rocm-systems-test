@@ -12,6 +12,7 @@ This module provides:
 import argparse
 import importlib
 import os
+import platform
 import re
 import socket
 import subprocess
@@ -31,6 +32,7 @@ from utils.logger import (
     demarcate,
 )
 from utils.mi_gpu_spec import MIGPUSpecs, mi_gpu_specs
+from utils.platform_support import is_windows
 from utils.utils_common import format_table_ascii, get_version
 
 T = TypeVar("T")
@@ -402,6 +404,20 @@ def _extract_machine_info() -> Dict[str, Any]:
         "linux_distro": None,
     }
 
+    if is_windows():
+        # /proc and /sys do not exist on native Windows. Report the same fields
+        # from the Win32 equivalents instead of emitting read errors for every
+        # run: the OS caption/version replaces the kernel version, and total
+        # physical memory replaces MemTotal.
+        result["cpu_model"] = platform.processor() or os.environ.get(
+            "PROCESSOR_IDENTIFIER"
+        )
+        result["sbios"] = _windows_bios_identity()
+        result["linux_kernel_version"] = platform.version()
+        result["cpu_memory"] = _windows_total_memory_kb()
+        result["linux_distro"] = platform.platform()
+        return result
+
     try:
         cpuinfo = path("/proc/cpuinfo").read_text(encoding="utf-8")
         meminfo = path("/proc/meminfo").read_text(encoding="utf-8")
@@ -423,6 +439,51 @@ def _extract_machine_info() -> Dict[str, Any]:
         console_warning(f"Could not read system files: {e}")
 
     return result
+
+
+def _windows_bios_identity() -> Optional[str]:
+    """Return 'vendor version' read from the Win32_BIOS WMI class."""
+    try:
+        import winreg  # type: ignore[import-not-found]
+    except ImportError:  # pragma: no cover - POSIX
+        return None
+    try:
+        with winreg.OpenKey(
+            winreg.HKEY_LOCAL_MACHINE,
+            r"HARDWARE\DESCRIPTION\System\BIOS",
+        ) as key:
+            vendor = str(winreg.QueryValueEx(key, "BIOSVendor")[0])
+            version = str(winreg.QueryValueEx(key, "BIOSVersion")[0])
+            return f"{vendor} {version}".strip()
+    except OSError:  # pragma: no cover - registry layout differences
+        return None
+
+
+def _windows_total_memory_kb() -> Optional[str]:
+    """Total physical memory in kB, matching the Linux MemTotal unit."""
+    try:
+        import ctypes
+
+        class MEMORYSTATUSEX(ctypes.Structure):
+            _fields_ = [
+                ("dwLength", ctypes.c_ulong),
+                ("dwMemoryLoad", ctypes.c_ulong),
+                ("ullTotalPhys", ctypes.c_ulonglong),
+                ("ullAvailPhys", ctypes.c_ulonglong),
+                ("ullTotalPageFile", ctypes.c_ulonglong),
+                ("ullAvailPageFile", ctypes.c_ulonglong),
+                ("ullTotalVirtual", ctypes.c_ulonglong),
+                ("ullAvailVirtual", ctypes.c_ulonglong),
+                ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+            ]
+
+        status = MEMORYSTATUSEX()
+        status.dwLength = ctypes.sizeof(MEMORYSTATUSEX)
+        if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+            return None
+        return str(status.ullTotalPhys // 1024)
+    except Exception:  # pragma: no cover - non-Windows interpreter
+        return None
 
 
 @demarcate

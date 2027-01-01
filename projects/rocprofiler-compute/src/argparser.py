@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional, Type
 from ml_api_tracing.constants import KNOWN_ML_API_BACKENDS, OPERATOR_BACKENDS
 from utils.logger import console_warning
 from utils.mi_gpu_spec import mi_gpu_specs
+from utils.platform_support import is_windows, rocm_root, sdk_library_name
 from utils.utils_common import METRIC_ID_RE, resolve_rocm_library_path
 
 # Standard argparse actions that the CustomAction subclasses delegate to
@@ -426,13 +427,16 @@ Examples:
         required=False,
         default=resolve_rocm_library_path(
             str(
-                Path(os.getenv("ROCM_PATH", "/opt/rocm"))
-                / "lib/rocprofiler-sdk/librocprofiler-sdk-tool.so"
+                rocm_root()
+                / ("bin" if is_windows() else "lib")
+                / "rocprofiler-sdk"
+                / sdk_library_name("rocprofiler-sdk-tool")
             )
         ),
         help=(
             "Set the path to rocprofiler-sdk tool.\n"
-            "(Default: $ROCM_PATH/lib/rocprofiler-sdk/librocprofiler-sdk-tool.so)"
+            f"(Default: $ROCM_PATH/{'bin' if is_windows() else 'lib'}"
+            f"/rocprofiler-sdk/{sdk_library_name('rocprofiler-sdk-tool')})"
         ),
     )
     profile_group.add_argument(

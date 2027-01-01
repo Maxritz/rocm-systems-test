@@ -17,7 +17,17 @@ from ctypes import (
     c_void_p,
 )
 
-_lib = ctypes.CDLL(f"{os.getenv('ROCM_PATH', '/opt/rocm')}/lib/libamdhip64.so")
+from utils.platform_support import is_windows, rocm_root
+
+
+def _hip_library_path() -> str:
+    """Location of the HIP runtime shared library for this platform."""
+    bindir = "bin" if is_windows() else "lib"
+    name = "amdhip64.dll" if is_windows() else "libamdhip64.so"
+    return str(rocm_root() / bindir / name)
+
+
+_lib = ctypes.CDLL(_hip_library_path())
 
 
 # Mirrors struct hipUUID_t

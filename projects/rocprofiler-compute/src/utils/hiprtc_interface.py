@@ -13,11 +13,18 @@ from ctypes import (
     c_void_p,
 )
 
+from utils.platform_support import is_windows, rocm_root
 from utils.utils_common import resolve_rocm_library_path
 
-_lib = ctypes.CDLL(
-    resolve_rocm_library_path(f"{os.getenv('ROCM_PATH', '/opt/rocm')}/lib/libhiprtc.so")
-)
+
+def _hiprtc_library_path() -> str:
+    """Location of the HIPRTC library; PE/COFF uses bin/ and a .dll suffix."""
+    if is_windows():
+        return str(rocm_root() / "bin" / "hiprtc.dll")
+    return str(rocm_root() / "lib" / "libhiprtc.so")
+
+
+_lib = ctypes.CDLL(resolve_rocm_library_path(_hiprtc_library_path()))
 
 
 _lib.hiprtcCreateProgram.restype = c_int

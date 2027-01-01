@@ -14,7 +14,16 @@ from utils.utils_common import (
     PROFILE_OUTPUT_FORMAT,
     resolve_rocm_library_path,
 )
+from utils.platform_support import is_windows
 from utils.utils_profile import find_attach_tool_library, pc_sampling_unit
+
+
+def rocprofiler_sdk_library_name(stem: str) -> str:
+    """Shared-library file name of a rocprofiler-sdk component.
+
+    Linux installs ``lib<stem>.so``; native Windows installs ``<stem>.dll``.
+    """
+    return f"{stem}.dll" if is_windows() else f"lib{stem}.so"
 
 
 def _resolve_sdk_roctx_library(rocprofiler_sdk_tool_path: str) -> Optional[str]:
@@ -26,7 +35,7 @@ def _resolve_sdk_roctx_library(rocprofiler_sdk_tool_path: str) -> Optional[str]:
     return resolve_rocm_library_path(
         str(
             Path(rocprofiler_sdk_tool_path).parent.parent
-            / "librocprofiler-sdk-roctx.so"
+            / rocprofiler_sdk_library_name("rocprofiler-sdk-roctx")
         )
     )
 
@@ -108,7 +117,7 @@ class rocprofiler_sdk_profiler(RocProfCompute_Base):
             rocprofiler_attach_library_path = resolve_rocm_library_path(
                 str(
                     Path(args.rocprofiler_sdk_tool_path).parent.parent
-                    / "librocprofiler-sdk-rocattach.so"
+                    / rocprofiler_sdk_library_name("rocprofiler-sdk-rocattach")
                 )
             )
             if not Path(rocprofiler_attach_library_path).exists():
@@ -120,7 +129,7 @@ class rocprofiler_sdk_profiler(RocProfCompute_Base):
                 rocprofiler_attach_library_path = resolve_rocm_library_path(
                     str(
                         Path(args.rocprofiler_sdk_tool_path).parent
-                        / "librocprofv3-attach.so"
+                        / rocprofiler_sdk_library_name("rocprofv3-attach")
                     )
                 )
             if not Path(rocprofiler_attach_library_path).exists():

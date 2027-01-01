@@ -32,8 +32,28 @@ if(NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Release)
 endif()
 
-# Default install prefix to /opt/rocm for ROCm projects
-if(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
+# Native Windows port: the shared capability layer lives in
+# shared/amdgpu-windows-interop when this project is built inside rocm-systems.
+# A standalone checkout still configures, using the built-in macro defaults.
+if(WIN32)
+    get_filename_component(_ttd_interop_dir
+                           "${CMAKE_CURRENT_SOURCE_DIR}/../../shared/amdgpu-windows-interop"
+                           ABSOLUTE)
+    if(EXISTS "${_ttd_interop_dir}/cmake/RocmWindowsPort.cmake")
+        list(APPEND CMAKE_MODULE_PATH "${_ttd_interop_dir}/cmake")
+        include(RocmWindowsPort)
+        rocm_windows_port_init()
+        rocm_windows_port_interface()
+    else()
+        message(STATUS "rocprof-trace-decoder: shared capability layer not found; "
+                       "using built-in Windows defaults (KFD=OFF, GDS=OFF)")
+    endif()
+endif()
+
+# Default install prefix to /opt/rocm for ROCm projects on UNIX. On Windows,
+# leave CMake's native default (Program Files) alone so MSI/NuGet-style installs
+# and CI --prefix overrides behave like other Windows projects.
+if(NOT WIN32 AND CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
     set(CMAKE_INSTALL_PREFIX
         "/opt/rocm"
         CACHE PATH "Default ROCm install prefix" FORCE)
@@ -43,6 +63,13 @@ include(GNUInstallDirs) # install directories
 set(CMAKE_INSTALL_LIBDIR "lib") # rocm doesn't use lib64
 
 set(TTD_ALL_VERSIONS ON)
+
+# Integration tests use POSIX shell scripts (unpack.sh/diff.sh), LD_LIBRARY_PATH
+# and GCC sanitizer preloading. Default them off on Windows; the GTest unit
+# suite remains available.
+if(WIN32 AND NOT DEFINED BUILD_INTEGRATION_TESTS)
+    set(BUILD_INTEGRATION_TESTS OFF)
+endif()
 
 option(BUILD_TESTS "Enable Building Tests for ROCProf Trace Decoder" OFF)
 option(BUILD_UNIT_TESTS "Enable Building Unit Tests for ROCProf Trace Decoder" ON)
@@ -195,7 +222,8 @@ endif()
 # Coverage
 find_program(LCOV lcov)
 find_program(GENHTML genhtml)
-if(BUILD_TESTS
+if(NOT WIN32
+   AND BUILD_TESTS
    AND LCOV
    AND GENHTML)
     set(TTD_COVERAGE_DEPS rocprof-trace-decoder)
