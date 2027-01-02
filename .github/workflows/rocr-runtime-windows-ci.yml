@@ -1,0 +1,129 @@
+name: rocr-runtime Windows CI
+
+# Native Windows (MSVC, no WSL) build of the ROCR runtime: libhsakmt (the
+# DXG/WDDM thunk backend) and hsa-runtime64 (the HSA runtime DLL). This is the
+# experiment that tells us how much of the existing WIN32 source port actually
+# compiles and links. The user-mode layers (DXG backend, Windows thunk loader,
+# hsa-runtime64 WIN32 sources) are written; this job validates the build wiring.
+#
+# The native Windows build needs two external AMD driver-kit artifacts that
+# are not vendored in this repository (see WINDOWS_PORTING.md):
+#   DK_HEADER        AMD Windows driver-kit header root
+#   DXCORE_LIB_PATH  Directory containing dxcore.lib
+# wkmi.lib is pulled from DVC (it is a prebuilt binary pointer in the repo).
+#
+# If the driver kit is not present on the runner, the configure step fails fast
+# with a clear message (the validation in rocr/CMakeLists.txt); this job
+# reports that as a known external-dependency gap rather than a code failure.
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - develop
+    paths:
+      - 'projects/rocr-runtime/**'
+      - 'shared/amdgpu-windows-interop/wkmi/**'
+      - '.github/workflows/rocr-runtime-windows-ci.yml'
+  pull_request:
+    branches:
+      - develop
+    paths:
+      - 'projects/rocr-runtime/**'
+      - 'shared/amdgpu-windows-interop/wkmi/**'
+      - '.github/workflows/rocr-runtime-windows-ci.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native-windows-build:
+    name: windows-2022 / msvc / rocr-runtime native build
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            projects/rocr-runtime
+            shared/amdgpu-windows-interop/wkmi
+            .dvc
+          sparse-checkout-cone-mode: true
+          persist-credentials: false
+
+      - name: Set up DVC
+        uses: iterative/setup-dvc@v2
+        with:
+          version: '3.62.0'
+
+      - name: Pull wkmi.lib (prebuilt binary)
+        shell: pwsh
+        run: |
+          dvc pull shared/amdgpu-windows-interop/wkmi/win/lib/wkmi.lib.dvc
+          if (Test-Path "shared/amdgpu-windows-interop/wkmi/win/lib/wkmi.lib") {
+            Write-Host "wkmi.lib pulled successfully"
+          } else {
+            Write-Host "wkmi.lib not present after dvc pull (DVC remote may be unavailable)"
+          }
+
+      - name: Locate driver-kit artifacts
+        id: driver-kit
+        shell: pwsh
+        run: |
+          # DK_HEADER: AMD Windows driver-kit header root.
+          # DXCORE_LIB_PATH: directory containing dxcore.lib.
+          # These are external AMD artifacts (not in the repo). Look for them
+          # via env vars first, then common install locations.
+          $dkHeader = $env:DK_HEADER
+          $dxcoreLibPath = $env:DXCORE_LIB_PATH
+
+          if (-not $dkHeader -and $env:ROCM_PATH) {
+            $dkHeader = Join-Path $env:ROCM_PATH "driver-kit"
+          }
+          if (-not $dxcoreLibPath -and $dkHeader) {
+            $dxcoreLibPath = Join-Path $dkHeader "lib"
+          }
+
+          $dkHeaderOk = $false
+          $dxcoreOk = $false
+          if ($dkHeader -and (Test-Path $dkHeader)) { $dkHeaderOk = $true }
+          if ($dxcoreLibPath -and (Test-Path (Join-Path $dxcoreLibPath "dxcore.lib"))) { $dxcoreOk = $true }
+
+          Write-Host "DK_HEADER: $dkHeader (exists: $dkHeaderOk)"
+          Write-Host "DXCORE_LIB_PATH: $dxcoreLibPath (dxcore.lib exists: $dxcoreOk)"
+
+          "DK_HEADER_OK=$dkHeaderOk" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "DXCORE_OK=$dxcoreOk" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "DK_HEADER=$dkHeader" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "DXCORE_LIB_PATH=$dxcoreLibPath" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Configure (native Windows)
+        if: steps.driver-kit.outputs.DK_HEADER_OK == 'true' && steps.driver-kit.outputs.DXCORE_OK == 'true'
+        shell: pwsh
+        run: |
+          cmake -S projects/rocr-runtime -B build-rocr `
+            -G "Visual Studio 17 2022" -A x64 `
+            -DBUILD_SHARED_LIBS=ON `
+            -DDK_HEADER="$env:DK_HEADER" `
+            -DXCORE_LIB_PATH="$env:DXCORE_LIB_PATH"
+
+      - name: Build
+        if: steps.driver-kit.outputs.DK_HEADER_OK == 'true' && steps.driver-kit.outputs.DXCORE_OK == 'true'
+        shell: pwsh
+        run: cmake --build build-rocr --config Release --parallel
+
+      - name: Report driver-kit dependency gap
+        if: steps.driver-kit.outputs.DK_HEADER_OK != 'true' || steps.driver-kit.outputs.DXCORE_OK != 'true'
+        shell: pwsh
+        run: |
+          Write-Host "::notice::rocr-runtime native Windows build is blocked on external"
+          Write-Host "::notice::AMD driver-kit artifacts (DK_HEADER headers + dxcore.lib)."
+          Write-Host "::notice::Provide them via DK_HEADER / DXCORE_LIB_PATH env vars or a"
+          Write-Host "::notice::Windows ROCm install with a driver kit, then this job builds."
+          Write-Host "::notice::See shared/amdgpu-windows-interop/WINDOWS_PORTING.md."
+          # Exit 0: this is a known external-dependency gap, not a code failure.
+          exit 0

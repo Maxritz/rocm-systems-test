@@ -227,16 +227,25 @@ else()
     endif()
     set(EXTRA_INCLUDE_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/src ${HSAKMT_OS_INCLUDE_DIRS})
   else()
-    set(EXTRA_INCLUDE_DIRS 
-      ${DK_HEADER}/ms_sdk/include/shared
-      ${DK_HEADER}/inc/shared
-      ${DK_HEADER}/inc/asic_reg
-      ${CMAKE_CURRENT_SOURCE_DIR}/../../../inc/asic_reg
-      ${CMAKE_CURRENT_SOURCE_DIR}/../../../inc/shared
+    # Driver-kit include dirs from DK_HEADER (validated by the top-level
+    # rocr/CMakeLists.txt on WIN32). Only add the subdirectories that actually
+    # exist so a driver kit with a different layout does not produce dead
+    # include paths.
+    set(EXTRA_INCLUDE_DIRS
       ${CMAKE_CURRENT_SOURCE_DIR}/src/dxg
       ${CMAKE_CURRENT_SOURCE_DIR}/../runtime
       ${CMAKE_CURRENT_SOURCE_DIR}/../runtime/hsa-runtime/core
       ${CMAKE_CURRENT_SOURCE_DIR}/../runtime/hsa-runtime)
+    foreach(_dk_inc
+        "${DK_HEADER}/ms_sdk/include/shared"
+        "${DK_HEADER}/inc/shared"
+        "${DK_HEADER}/inc/asic_reg"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../../../inc/asic_reg"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../../../inc/shared")
+      if(EXISTS "${_dk_inc}")
+        list(APPEND EXTRA_INCLUDE_DIRS "${_dk_inc}")
+      endif()
+    endforeach()
   endif()
 
   ## Add headers.  The public headers need to point at their location in both build and install
