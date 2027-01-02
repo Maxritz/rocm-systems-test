@@ -61,16 +61,11 @@ class NativeToolFinder:
         self.build_path = self.sources_path / self.sources_build_subdir_name
 
     def get_artifact_path(self) -> Path:
-        caps = get_capabilities()
-        if not caps.elf_tooling:
-            # The native collector links libdw and parses ELF code objects from
-            # /dev/kfd queues; neither exists on native Windows. Raising here
-            # lets profiler_base fall back to the rocprofv3 CLI profiler.
-            raise RuntimeError(
-                f"{self.lib_name} is not available on "
-                f"{caps.platform_name}: {caps.describe_missing('elf_tooling')}. "
-                "Falling back to the rocprofv3 profiler."
-            )
+        # The native collector (rocprofiler-compute-tool) builds on both
+        # platforms. On native Windows the PC-sampling half is an inert stub
+        # (perf_event_open and ELF/libdw tooling are Linux-only), but
+        # counter/dispatch collection works, so the artifact is located and
+        # built the same way as on Linux.
         artifact_path = self._find_installed_artifact()
         if not artifact_path:
             artifact_path = self._build_artifact()

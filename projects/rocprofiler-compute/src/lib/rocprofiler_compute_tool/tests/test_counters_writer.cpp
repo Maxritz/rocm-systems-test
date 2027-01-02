@@ -2,7 +2,7 @@
 // SPDX-License-Identifier:  MIT
 #include "test_counters_writer.h"
 
-#include <unistd.h>
+#include "portable_pid.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -22,7 +22,7 @@ constexpr const char* kHeader = "dispatch_id,counter_id,counter_name,counter_val
 std::filesystem::path test_directory()
 {
     return std::filesystem::temp_directory_path() /
-           ("counters_writer_test_" + std::to_string(::getpid()));
+           ("counters_writer_test_" + std::to_string(current_pid()));
 }
 }  // namespace
 
@@ -153,7 +153,7 @@ TEST_F(TestCountersWriter, UnopenableOutput_DoesNotCrash)
 TEST_F(TestCountersWriter, Writer_WritesGzip)
 {
     const auto path = std::filesystem::temp_directory_path() /
-                      ("counters_writer_test_" + std::to_string(::getpid()) + ".csv.gz");
+                      ("counters_writer_test_" + std::to_string(current_pid()) + ".csv.gz");
     m_tool_data.output_filename = path.string();
     m_tool_data.counter_records = {make_record(0, "SQ_WAVES", 10)};
 

@@ -3,8 +3,8 @@
 #include "test_gzip_output_stream.h"
 
 #include "compression/gzip_output_stream.h"
+#include "portable_pid.h"
 
-#include <unistd.h>
 #include <zlib.h>
 
 #include <fstream>
@@ -48,7 +48,7 @@ std::string gunzip(const std::string& compressed)
 void TestGzipOutputStream::SetUp()
 {
     m_path = std::filesystem::temp_directory_path() /
-             ("gzip_stream_test_" + std::to_string(::getpid()) + ".csv.gz");
+             ("gzip_stream_test_" + std::to_string(current_pid()) + ".csv.gz");
     std::filesystem::remove(m_path);
 }
 

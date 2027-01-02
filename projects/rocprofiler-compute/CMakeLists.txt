@@ -252,18 +252,18 @@ endif()
 # -------------------
 # Setup tool library
 # -------------------
-# The native counter-collection library links libdw (ELF) and pkg-config based
-# ROCm dependencies; neither is available for a native MSVC build yet. Windows
-# builds of rocprofiler-compute use the rocprofv3 CLI profiler instead.
+# The native counter-collection library (rocprofiler-compute-tool) builds on
+# both platforms. On native Windows the PC-sampling collector is an inert
+# stub (perf_event_open and ELF/libdw tooling are Linux-only) and the torch
+# trace collector is skipped (Linux torch ABI shim); counter/dispatch
+# collection and the rocprofv3 CLI fallback are unaffected.
 if(WIN32)
     message(
         STATUS
-        "Skipping native counter-collection library on Windows "
-        "(libdw/ELF tooling unavailable); rocprofv3 CLI will be used"
-    )
-else()
-    add_subdirectory(src/lib)
+            "rocprofiler-compute: building native counter-collection library on Windows "
+            "(PC sampling stubbed out; torch trace collector skipped)")
 endif()
+add_subdirectory(src/lib)
 
 # ---------------------------
 # Profile mode import guard

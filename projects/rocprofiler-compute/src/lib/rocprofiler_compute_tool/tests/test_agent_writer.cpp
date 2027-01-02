@@ -1,8 +1,7 @@
 // Copyright (c) Advanced Micro Devices, Inc.
 // SPDX-License-Identifier:  MIT
+#include "portable_pid.h"
 #include "test_agent_writer.h"
-
-#include <unistd.h>
 
 #include <filesystem>
 #include <iterator>
@@ -17,7 +16,7 @@ constexpr const char* kHeader = "node_id,name,product_name\n";
 
 std::filesystem::path test_directory()
 {
-    return std::filesystem::temp_directory_path() / ("agent_writer_test_" + std::to_string(::getpid()));
+    return std::filesystem::temp_directory_path() / ("agent_writer_test_" + std::to_string(current_pid()));
 }
 }  // namespace
 

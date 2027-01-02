@@ -9,10 +9,9 @@
 #include "input_parameters.h"
 #include "kernel_symbols_writer.h"
 #include "output_registry.h"
+#include "portable_pid.h"
 #include "sdk_callbacks.h"
 #include "sdk_wrapper.h"
-
-#include <unistd.h>
 
 #include <atomic>
 #include <exception>
@@ -217,7 +216,7 @@ void tool_fini(void* user_data)
 
 static std::string generate_output_filename(std::string_view output_path, std::string_view suffix)
 {
-    const auto filename = std::to_string(getpid()) + std::string{suffix};
+    const auto filename = std::to_string(current_pid()) + std::string{suffix};
     return (std::filesystem::path{std::string{output_path}} / filename).string();
 }
 

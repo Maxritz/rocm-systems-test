@@ -1,8 +1,7 @@
 // Copyright (c) Advanced Micro Devices, Inc.
 // SPDX-License-Identifier:  MIT
+#include "portable_pid.h"
 #include "test_kernel_symbols_writer.h"
-
-#include <unistd.h>
 
 #include <filesystem>
 #include <iterator>
@@ -19,7 +18,7 @@ constexpr const char* kHeader =
 std::filesystem::path test_directory()
 {
     return std::filesystem::temp_directory_path() /
-           ("kernel_symbols_writer_test_" + std::to_string(::getpid()));
+           ("kernel_symbols_writer_test_" + std::to_string(current_pid()));
 }
 }  // namespace
 
