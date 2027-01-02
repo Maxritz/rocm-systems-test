@@ -2,7 +2,7 @@
 
 Status: **in progress**. This document is the single source of truth for what
 works on native Windows (`_WIN32`, no WSL), what is deliberately disabled, and
-why. It covers the six projects in scope:
+why. It covers the seven projects in scope:
 
 | Project | Windows status |
 | --- | --- |
@@ -12,10 +12,17 @@ why. It covers the six projects in scope:
 | `projects/rocprofiler-compute` | Configures + Python tooling runs; native collector builds (PC sampling deferred, below) |
 | `projects/rocprofiler-systems` | Configure-only subset; deferred (below) |
 | `projects/rocprofiler` (v1) | Portable Python tooling only; KFD runtime deferred (below) |
+| `projects/rocr-runtime` | User-mode Windows port written (DXG/WDDM backend + HSA runtime); native build wiring + CI in progress (see below) |
 
 The guiding constraint is that **Linux KFD access does not exist on Windows**
 and **GDS counters do not work on the WDDM driver stack**. Nothing in this port
 opens `/dev/kfd`, issues `AMDKFD_IOC_*` ioctls, or programs GDS on Windows.
+
+> **Note on `projects/rocr-runtime`:** this is the ROCm *runtime* (the HSA
+> runtime that drives the GPU), not a profiler. It is a much larger port than
+> the profiling projects: the user-mode layers are written, but the native
+> Windows build depends on external AMD driver-kit artifacts (see the
+> [rocr-runtime section](#rocr-runtime-native-build-wiring-in-progress) below).
 
 ## Capability model
 
@@ -240,6 +247,85 @@ Added by this work:
 Deferred: the v1 runtime (`core/hsa`, `core/counters/mmio`, `pcsampler`) is
 KFD-ioctl and AQL based.
 
+## rocr-runtime — native build wiring (in progress)
+
+`projects/rocr-runtime` is the ROCm runtime (the HSA runtime that drives the
+GPU, not a profiler). Unlike the profiling projects, its Windows support was
+built as a **user-mode port with a DXG/WDDM backend** rather than a stub:
+
+* **`libhsakmt`** (the ROCt thunk library) has a complete native-Windows
+  implementation under `src/dxg/`: `openclose.cpp`, `queues.cpp`, `memory.cpp`,
+  `hsa.cpp`, `topology_win.cpp`, `svm.cpp`, `spm.cpp`, `perfctr.cpp`, and the
+  **`wddm/`** subdirectory (`device.cpp`, `queue.cpp`, `event.cpp`,
+  `gpu_memory.cpp`, `va_mgr.cpp`, `cmd_util.cpp`) that drives the GPU through
+  **D3DKMT user-mode APIs** resolved at run time from `Gdi32.dll` (via
+  `dxcore_loader.cpp`).
+* **`hsa-runtime64`** (the HSA runtime DLL) has WIN32 sources:
+  `core/util/win/os_win.cpp`, `core/runtime/thunk_loader_win.cpp`, and
+  `libamdhsacode/win32/amd_core_dump.cpp`. Its `KfdDriver` calls the `hsaKmt*`
+  thunk API, which resolves to the DXG backend on Windows — so the runtime's
+  device/queue/memory/signal logic is platform-agnostic and reused as-is.
+* The CMake build branches on `WIN32` at every level (MSVC `/MT` runtime for
+  `wkmi.lib` compatibility, C++20, DXG source list, DLL install rules).
+
+### Architecture
+
+```
+ROCR program (HSA runtime API)
+    |
+    v
+hsa-runtime64.dll            <- ROCR runtime (Windows sources present)
+    |  calls hsaKmt* thunks
+    v
+libhsakmt (hsakmt)           <- DXG backend (Windows sources present)
+    |  calls D3DKMT_* via dxcore (Gdi32.dll)
+    v
+wkmi (prebuilt wkmi.lib)     <- kernel-module interface (DVC binary, no source)
+    |
+    v
+AMD WDDM display driver      <- the GPU, via the DXG user-mode interface
+```
+
+### What is done
+
+* All user-mode Windows source is written (DXG backend, WDDM layer, Windows
+  thunk loader, hsa-runtime64 WIN32 TUs).
+* `wkmi.lib` is a prebuilt binary distributed via DVC
+  (`shared/amdgpu-windows-interop/wkmi/win/lib/wkmi.lib.dvc`); the build links
+  it directly.
+* The WSL CI (`rocr-runtime-wsl.yml`) builds `libhsakmt` against the Windows
+  SDK headers inside WSL and runs the DXG unit tests — this validates the DXG
+  source compiles, but only in the WSL path (`CMakeLists_wsl.txt`).
+
+### What is missing / in progress
+
+* **`DK_HEADER`** (AMD Windows driver-kit header root) and
+  **`DXCORE_LIB_PATH`** (directory containing `dxcore.lib`) are external
+  AMD driver-kit artifacts **not vendored in this repository**. They were
+  referenced in the CMake but never defined or validated, so a native Windows
+  configure produced empty include paths and a broken `dxcore` link. The
+  top-level `rocr/CMakeLists.txt` now defines them as cache variables,
+  discovers them from `ROCM_PATH`/env, and **fails fast with a clear message**
+  when they are missing.
+* **No native-Windows CI** previously exercised the `else()` (non-WSL) WIN32
+  branches. The new `rocr-runtime-windows-ci.yml` configures and builds
+  `libhsakmt` + `hsa-runtime64` on `windows-2022` with MSVC, pulling
+  `wkmi.lib` from DVC. When the driver-kit artifacts are absent on the
+  runner, it reports the gap as a known external dependency rather than a
+  code failure; when they are present, it performs the real build and
+  surfaces whatever compile/link errors remain.
+* **`dtif64a.dll`** (the DTIF dispatch/task interface library referenced by
+  `thunk_loader_win.cpp`) is an external runtime dependency that ships with the
+  Windows ROCm/driver package — it is not in the repository.
+
+### Status
+
+The user-mode port is written; the native-Windows **build wiring and CI are
+in progress**. The native build is gated on the external driver-kit artifacts
+(`DK_HEADER` + `dxcore.lib`). Once those are available on a Windows runner,
+the CI job above will tell us how much of the existing WIN32 code compiles and
+links end to end.
+
 ## Building on Windows
 
 ```bat
@@ -257,6 +343,14 @@ ctest --test-dir build-ttd -C Release --output-on-failure
 :: compute (Python tooling)
 cmake -S projects\rocprofiler-compute -B build-compute -G "Visual Studio 17 2022" -A x64
 py -3 -m pytest projects\rocprofiler-compute\tests\unit\utils\test_platform_support.py
+
+:: rocr-runtime (native Windows; needs the AMD driver kit)
+:: DK_HEADER = driver-kit header root, DXCORE_LIB_PATH = dir with dxcore.lib
+cmake -S projects\rocr-runtime -B build-rocr -G "Visual Studio 17 2022" -A x64 ^
+      -DBUILD_SHARED_LIBS=ON ^
+      -DDK_HEADER=C:\ROCm\driver-kit ^
+      -DXCORE_LIB_PATH=C:\ROCm\driver-kit\lib
+cmake --build build-rocr --config Release
 ```
 
 Note that `rocm_windows_caps.h` and `rocm_windows_caps.hpp` must stay in sync
@@ -286,3 +380,9 @@ each has a test or a reviewer-visible table above to catch drift.
    register, the SDK `kfd/` backend, and the compute native collector.
 4. Validate the WKMI/DXCore asset ABI (`shared/amdgpu-windows-interop/wkmi`) —
    the DVC pointer files still need the real binaries.
+5. **rocr-runtime native build**: the user-mode Windows port (DXG/WDDM backend
+   + HSA runtime) is written; the build wiring and CI are in progress. Supply
+   the external AMD driver-kit artifacts (`DK_HEADER` headers + `dxcore.lib`)
+   on a Windows runner and let `rocr-runtime-windows-ci.yml` surface the
+   remaining compile/link errors. `dtif64a.dll` (external runtime dependency)
+   must also be available for kernel dispatch.

@@ -132,6 +132,73 @@ if (NOT DEFINED BUILD_THUNK_VIRTIO)
   set(BUILD_THUNK_VIRTIO OFF)
 endif()
 
+# ----------------------------------------------------------------------------------------#
+#
+# Native Windows driver-kit dependencies
+#
+# The DXG/WDDM backend (libhsakmt/src/dxg) and the hsa-runtime64 WIN32 build
+# need two external AMD driver-kit artifacts that are not vendored in this
+# repository:
+#
+#   DK_HEADER        Root of the AMD Windows driver-kit headers. The DXG
+#                    backend includes <d3dkmthk.h> (Windows SDK, always
+#                    present) plus driver-kit shared/asic_reg headers from
+#                    ${DK_HEADER}/ms_sdk/include/shared, ${DK_HEADER}/inc/shared,
+#                    and ${DK_HEADER}/inc/asic_reg.
+#
+#   DXCORE_LIB_PATH  Directory containing dxcore.lib, the AMD DXCore import
+#                    library that hsa-runtime64 links for the D3DKMT thunk
+#                    interface (the runtime's DxcoreLoader resolves the actual
+#                    entry points from Gdi32.dll at run time).
+#
+# These are supplied by a Windows ROCm / driver install. On Linux/WSL builds
+# they are not used (the WSL path in libhsakmt/CMakeLists_wsl.txt builds
+# rocdxg against /dev/dxg instead). On native Windows, configure fails fast
+# with a clear message when they are missing rather than producing broken
+# include paths and link errors deep in the build.
+#
+if (WIN32)
+    # DK_HEADER: driver-kit header root. Discover from ROCM_PATH / env, but
+    # require an explicit cache value so the path is reproducible.
+    if (NOT DEFINED DK_HEADER)
+        if (DEFINED ENV{DK_HEADER})
+            set(DK_HEADER "$ENV{DK_HEADER}" CACHE PATH "AMD Windows driver-kit header root")
+        elseif (DEFINED ROCM_PATH)
+            set(DK_HEADER "${ROCM_PATH}/driver-kit" CACHE PATH "AMD Windows driver-kit header root")
+        endif()
+    endif()
+
+    # DXCORE_LIB_PATH: directory holding dxcore.lib.
+    if (NOT DEFINED DXCORE_LIB_PATH)
+        if (DEFINED ENV{DXCORE_LIB_PATH})
+            set(DXCORE_LIB_PATH "$ENV{DXCORE_LIB_PATH}" CACHE PATH "Directory containing dxcore.lib")
+        elseif (DEFINED DK_HEADER)
+            set(DXCORE_LIB_PATH "${DK_HEADER}/lib" CACHE PATH "Directory containing dxcore.lib")
+        endif()
+    endif()
+
+    if (NOT DK_HEADER OR NOT EXISTS "${DK_HEADER}")
+        message(
+            FATAL_ERROR
+                "rocr-runtime: DK_HEADER is not set or does not exist. Native Windows "
+                "builds need the AMD driver-kit headers. Pass -DDK_HEADER=<path> "
+                "(typically <ROCm-install>/driver-kit) or set the DK_HEADER "
+                "environment variable. See shared/amdgpu-windows-interop/WINDOWS_PORTING.md.")
+    endif()
+
+    if (NOT DXCORE_LIB_PATH OR NOT EXISTS "${DXCORE_LIB_PATH}")
+        message(
+            FATAL_ERROR
+                "rocr-runtime: DXCORE_LIB_PATH is not set or does not exist. Native "
+                "Windows builds need dxcore.lib from the AMD driver kit. Pass "
+                "-DXCORE_LIB_PATH=<dir> or set the DXCORE_LIB_PATH environment "
+                "variable. See shared/amdgpu-windows-interop/WINDOWS_PORTING.md.")
+    endif()
+
+    message(STATUS "rocr-runtime: DK_HEADER = ${DK_HEADER}")
+    message(STATUS "rocr-runtime: DXCORE_LIB_PATH = ${DXCORE_LIB_PATH}")
+endif()
+
 add_rocm_subdir(libhsakmt "${THUNK_DEFINITIONS}")
 set_target_properties(hsakmt PROPERTIES
                                 ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/libhsakmt/archive"

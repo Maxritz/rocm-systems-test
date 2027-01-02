@@ -543,6 +543,13 @@ if (UNIX)
   target_link_libraries ( ${CORE_RUNTIME_TARGET} PRIVATE elf::elf dl pthread rt )
 else()
   target_link_libraries ( ${CORE_RUNTIME_TARGET} PRIVATE Ws2_32 )
+  if (NOT EXISTS "${DXCORE_LIB_PATH}/dxcore.lib")
+    message(
+        FATAL_ERROR
+            "hsa-runtime64: dxcore.lib not found in DXCORE_LIB_PATH (${DXCORE_LIB_PATH}). "
+            "Native Windows builds need the AMD DXCore import library from the driver "
+            "kit. Pass -DXCORE_LIB_PATH=<dir-containing-dxcore.lib>.")
+  endif()
   target_link_directories(${CORE_RUNTIME_TARGET} PRIVATE ${DXCORE_LIB_PATH})
   target_link_libraries(${CORE_RUNTIME_TARGET} PRIVATE dxcore)
 endif()
