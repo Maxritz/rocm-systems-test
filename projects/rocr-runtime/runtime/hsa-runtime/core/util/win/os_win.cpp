@@ -45,6 +45,7 @@
 #include "core/util/os.h"
 
 #include <algorithm>
+#include <mutex>
 #include <process.h>
 #include <string>
 #include <windows.h>
@@ -75,6 +76,31 @@ static_assert(sizeof(EventHandle) == sizeof(::HANDLE),
               "OS abstraction size mismatch");
 
 LibHandle LoadLib(std::string filename) {
+  // Secure the DLL search path before the first ROCm library load.
+  //
+  // The bare LoadLibrary() below uses the standard Windows DLL search, which
+  // includes the *current directory* before System32 / the Windows directory /
+  // PATH. A writable working directory is therefore a DLL-hijacking vector: a
+  // decoy dtif64a.dll (or hsa-amd-aqlprofile64.dll / hsa-ext-finalize64.dll,
+  // which the HIP runtime also names but neither the SDK nor the driver ships)
+  // placed in the working directory would be picked up before the real library.
+  //
+  // SetDllDirectoryW(L"") removes only the current directory from the search
+  // while leaving System32, the Windows directory and PATH in place — the
+  // narrowest fix. SetDefaultDllDirectories was deliberately rejected: it also
+  // changes the search for everything else the process (and the display driver)
+  // loads, which is far broader than we need. The setting is process-wide and
+  // does not affect child processes (they keep their own standard search,
+  // current directory included) nor SearchPathW, which does not honor it.
+  //
+  // This runs exactly once, on the first LoadLib call, before any ROCm DLL is
+  // loaded. SetDllDirectoryW is idempotent, so the std::call_once guard is for
+  // clarity / a single log point rather than correctness.
+  static std::once_flag secure_dll_search_once;
+  std::call_once(secure_dll_search_once, [] {
+    SetDllDirectoryW(L"");
+  });
+
   // Pin the library to prevent unloading, equivalent to RTLD_NODELETE on Linux.
   // This prevents crashes when the library has circular dependencies back to ROCR.
   HMODULE ret = LoadLibrary(filename.c_str());
