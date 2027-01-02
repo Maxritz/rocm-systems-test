@@ -1,8 +1,7 @@
 // Copyright (c) Advanced Micro Devices, Inc.
 // SPDX-License-Identifier:  MIT
+#include "portable_pid.h"
 #include "test_dispatch_writer.h"
-
-#include <unistd.h>
 
 #include <algorithm>
 #include <filesystem>
@@ -21,7 +20,7 @@ constexpr const char* kHeader = "dispatch_id,gpu_id,kernel_id,grid_size,workgrou
 std::filesystem::path test_directory()
 {
     return std::filesystem::temp_directory_path() /
-           ("dispatch_writer_test_" + std::to_string(::getpid()));
+           ("dispatch_writer_test_" + std::to_string(current_pid()));
 }
 }  // namespace
 

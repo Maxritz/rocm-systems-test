@@ -8,8 +8,8 @@ why. It covers the six projects in scope:
 | --- | --- |
 | `projects/rocprof-trace-decoder` | **Builds and tests** (MSVC or MinGW), no kernel-driver access needed |
 | `projects/rocprofiler-register` | **Builds**; Win32 `dlopen`/env shim in place (merge of PR #1) |
-| `projects/rocprofiler-sdk` | Win32 source port as of 2026-01-01; deferred (below) |
-| `projects/rocprofiler-compute` | Configures + Python tooling runs; native collector deferred (below) |
+| `projects/rocprofiler-sdk` | Win32 source port; `kfd/` builds the D3DKMT backend and links (deferred items below) |
+| `projects/rocprofiler-compute` | Configures + Python tooling runs; native collector builds (PC sampling deferred, below) |
 | `projects/rocprofiler-systems` | Configure-only subset; deferred (below) |
 | `projects/rocprofiler` (v1) | Portable Python tooling only; KFD runtime deferred (below) |
 
@@ -124,18 +124,49 @@ Added by this work:
 * `gcov` linking and `-rdynamic` are skipped on Windows.
 * CPack produces `ZIP`/`NSIS` instead of `DEB`/`RPM`/`STGZ`/`TGZ`.
 
+### kfd/ — D3DKMT backend (landed)
+
+`kfd/` now builds and links on native Windows. The Linux translation units
+(`kfd.cpp`, `resource.cpp`, `kfd_reader.cpp`, `kfd_profiler.cpp`,
+`signal_less.cpp`, `abi.cpp`, `dlog_abi.cpp`) include the KFD UAPI headers and
+issue `AMDKFD_IOC_*` ioctls on `/dev/kfd`; on Windows they are replaced by
+`kfd/kfd_windows.cpp`, the D3DKMT/AQL substitute, which satisfies the same
+internal `rocprofiler::kfd::` API:
+
+* Agent topology comes from the D3DKMT backend
+  (`rocprofiler::platform::windows::enumerate()`); the KFD memory pool attaches
+  to the D3DKMT-discovered agent it is given.
+* `kfd::init()` reports the KFD event-tracing service as unavailable
+  (`ROCPROFILER_STATUS_ERROR_NOT_AVAILABLE`) through the same
+  `agent::kfd_device_available()` probe that degrades the WSL2 path, instead of
+  aborting.
+* The dispatch-log reader/profiler is inert: WDDM exposes no dispatch-log, so
+  discovery finds no GPUs, every availability query reports false, and kernel
+  dispatches fall back to HSA timestamps.
+* Memory pools are host-memory only (`VirtualAlloc`); device allocations fail
+  cleanly with a logged reason. AQL/copy queues exist for API compatibility but
+  `submit()`/`copy()` report failure (no AQL/SDMA on WDDM).
+* The signal-less doorbell layer is compiled in for link compatibility but
+  gated off process-wide (`signal_less_feature_enabled() == false`): it needs
+  hardware doorbells and a dispatch-log reader, neither of which exists on
+  Windows.
+* `name_by_id()`/`get_ids()` return the same operation ids/names as Linux,
+  table-driven from the portable `rocprofiler-sdk/kfd/kfd_id.h` enums.
+
+`cmake/rocprofiler_config_interfaces.cmake` no longer requires
+`hsa-runtime64` 1.14 on Windows: the runtime is probed quietly (and linked when
+a Windows ROCm install provides it, for the frozen HSA ABI header types), and
+the version is pinned below the PC-sampling floor so the `pc_sampling` module
+compiles out (PC sampling is a KFD/perf_event facility).
+
 Deferred (blocks a full Windows link):
 
-* `kfd/` (`kfd.cpp`, `resource.cpp`, `kfd_reader.cpp`, `abi.cpp`, `dlog_abi.cpp`)
-  and `details/kfd_ioctl.h` are built from the Linux UAPI headers. They need a
-  D3DKMT/AQL substitution or a compile-time stub that satisfies the internal
-  `kfd::` API.
 * `counters/ioctl.cpp`, `pc_sampling/ioctl/ioctl_adapter.cpp` and
   `aqlprofile` SPM paths issue KFD ioctls.
 * GDS-backed counters (`counters/device_counting.cpp`) have no Windows source.
 * `rocattach` (ptrace) and the ELF-based code-object tooling.
 
-## rocprofiler-compute — configures and runs
+## rocprofiler-compute — configures, runs, and builds the native collector
 
 Added by this work:
 
@@ -143,9 +174,10 @@ Added by this work:
   `require_capability()`, `rocm_root()`, `sdk_library_name()`,
   `native_tool_library_name()`; mirrors `rocm_windows_caps.h` and reports
   KFD/libdrm/perf_event/GDS/ptrace/ELF as unavailable on Windows.
-* `NativeToolFinder` raises a descriptive error on Windows instead of searching
-  for `librocprofiler-compute-tool.so`, so `profiler_base` falls back to the
-  `rocprofv3` CLI path.
+* `NativeToolFinder` locates and builds the native collector
+  (`rocprofiler-compute-tool.dll` on Windows) the same way as on Linux;
+  `profiler_base` uses it when present and falls back to the `rocprofv3` CLI
+  path when it is not.
 * `import fcntl` in `utils_profile.py` is now optional with an `msvcrt.locking`
   fallback for the shared lock file.
 * HIP/HIPRTC load `amdhip64.dll`/`hiprtc.dll` from `<rocm>/bin` on Windows.
@@ -155,13 +187,24 @@ Added by this work:
   `rocprofiler-sdk-rocattach`, `rocprofv3-attach` and `rocprofv3-list-avail`
   resolve to `.dll` names on Windows.
 * CMake: `%ProgramFiles%\AMD\ROCm` default prefix, `py -3` test command, no
-  modulefile, no native collector library, `ZIP`/`NSIS` packaging.
+  modulefile, `ZIP`/`NSIS` packaging.
 * New `tests/unit/utils/test_platform_support.py` (12 cases, passing).
+
+### Native collector (landed)
+
+`src/lib` now builds on native Windows: `rocprofiler-compute-tool` (the native
+counter/dispatch collector), the shared `utils` (csv, gzip/compression,
+synchronized), and a stubbed `pc-sampling-collector`. The `torch_trace_collector`
+is skipped on Windows (Linux torch ABI shim). `NativeToolFinder` resolves
+`rocprofiler-compute-tool.dll` from the install tree or builds it from source.
 
 Deferred:
 
-* The native counter collector links `libdw`/elfutils and is Linux-only.
-  `src/lib` is therefore not added on Windows.
+* PC sampling is Linux-only: it needs `perf_event_open` and ELF/`libdw`
+  code-object tooling. On Windows the `pc-sampling-collector` is an inert stub
+  (`src/lib/pc_sampling_collector/windows_stub.cpp`); PC sampling mode is
+  accepted but reports no data, and the tool degrades to
+  counter/dispatch collection.
 * `amdsmi` availability on Windows determines whether profile mode can enumerate
   agents; the tool degrades to CLI-only when it is missing.
 
@@ -233,11 +276,13 @@ each has a test or a reviewer-visible table above to catch drift.
 
 ## Next steps
 
-1. Replace the SDK `kfd::` surface with a D3DKMT/AQL backend (or a stub that
-   satisfies the same internal API) so `rocprofiler-sdk` links on Windows.
+1. Replace the SDK `kfd::` surface with a D3DKMT/AQL backend — **landed**:
+   `kfd/kfd_windows.cpp` satisfies the internal `kfd::` API on Windows
+   (`rocprofiler-sdk` links; KFD event tracing and dispatch-log report
+   unavailable).
 2. Port `counters/ioctl.cpp` and `pc_sampling/ioctl/ioctl_adapter.cpp` to the
    Windows counter interface; keep GDS metrics reported unavailable.
 3. Add MSVC CI for trace-decoder and the capability layer, then extend it to
-   register and the SDK once (1) lands.
+   register, the SDK `kfd/` backend, and the compute native collector.
 4. Validate the WKMI/DXCore asset ABI (`shared/amdgpu-windows-interop/wkmi`) —
    the DVC pointer files still need the real binaries.

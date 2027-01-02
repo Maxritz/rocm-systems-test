@@ -171,10 +171,12 @@ def shared_library_prefix() -> str:
 
 
 def native_tool_library_name() -> str:
-    """File name of the optional native counter-collection library.
+    """File name of the native counter-collection library.
 
-    The native tool links libdw and ELF code-object parsing, so only a Linux
-    build exists today; the name is still platform-aware to keep callers honest.
+    The library builds on both platforms. Its PC-sampling half is Linux-only
+    (perf_event_open and ELF/libdw tooling); on native Windows it is an inert
+    stub and counter/dispatch collection runs normally. The name is
+    platform-aware so callers resolve the correct artifact.
     """
     if is_windows():
         return f"rocprofiler-compute-tool{shared_library_suffix()}"

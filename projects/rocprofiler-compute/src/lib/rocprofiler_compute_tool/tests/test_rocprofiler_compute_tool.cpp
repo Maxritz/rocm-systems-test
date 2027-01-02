@@ -3,10 +3,10 @@
 #include "test_rocprofiler_compute_tool.h"
 
 #include "mocks.h"
+#include "portable_pid.h"
 #include "rocprofiler_compute_tool.h"
 
 #include <gtest/gtest.h>
-#include <unistd.h>
 
 #include <algorithm>
 #include <filesystem>
@@ -23,7 +23,7 @@ constexpr std::string_view kCountersSuffix = "_native_counter_collection.csv.gz"
 
 std::filesystem::path expected_output_path(std::string_view output_path, std::string_view suffix)
 {
-    const auto filename = std::to_string(getpid()) + std::string{suffix};
+    const auto filename = std::to_string(current_pid()) + std::string{suffix};
     return std::filesystem::path{std::string{output_path}} / filename;
 }
 

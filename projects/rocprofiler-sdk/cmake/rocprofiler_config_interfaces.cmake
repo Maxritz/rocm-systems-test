@@ -172,31 +172,74 @@ endif()
 #
 # HSA runtime
 #
-# ----------------------------------------------------------------------------------------#
+# HSA runtime 1.14 is the PC-sampling floor, and PC sampling is a KFD/
+# perf_event facility: neither exists on the native Windows WDDM stack (see
+# shared/amdgpu-windows-interop/WINDOWS_PORTING.md). A stock ROCm Windows
+# install also ships no hsa-runtime64Config.cmake, so the find is not
+# REQUIRED there: the runtime is probed quietly and linked when present (the
+# frozen HSA ABI header types are used across the SDK), and the version is
+# always pinned below the PC-sampling floor so the pc_sampling module compiles
+# out. The rocprofiler-sdk-hsa-runtime interface stays empty when the probe
+# finds nothing -- same treatment as the DRM interface below.
+if(WIN32)
+    find_package(
+        hsa-runtime64
+        CONFIG
+        QUIET
+        HINTS
+        ${rocm_version_DIR}
+        ${ROCM_PATH}
+        PATHS
+        ${rocm_version_DIR}
+        ${ROCM_PATH})
+    if(hsa-runtime64_FOUND)
+        target_link_libraries(rocprofiler-sdk-hsa-runtime INTERFACE hsa-runtime64::hsa-runtime64)
+        rocprofiler_config_nolink_target(rocprofiler-sdk-hsa-runtime-nolink
+                                         hsa-runtime64::hsa-runtime64)
+        string(REPLACE "." ";" HSA_RUNTIME_VERSION "${hsa-runtime64_VERSION}")
+        # the following values are encoded into version.h
+        list(GET HSA_RUNTIME_VERSION 0 HSA_RUNTIME_VERSION_MAJOR)
+        list(GET HSA_RUNTIME_VERSION 1 HSA_RUNTIME_VERSION_MINOR)
+        # The HSA include dirs are present, so the API-table version parse
+        # (feeds ext_version.h) can run as on Linux.
+        rocprofiler_parse_hsa_api_table_versions(rocprofiler-sdk-hsa-runtime-nolink)
+    else()
+        message(
+            STATUS
+                "rocprofiler-sdk: HSA runtime dev files not found on Windows; "
+                "rocprofiler-sdk-hsa-runtime stays an empty interface")
+        set(HSA_RUNTIME_VERSION "0;0;0")
+        set(HSA_RUNTIME_VERSION_MAJOR 0)
+        set(HSA_RUNTIME_VERSION_MINOR 0)
+    endif()
+    # PC sampling stays off on Windows regardless of the runtime version: it
+    # needs KFD ioctls and perf_event_open, neither of which exists on WDDM.
+    set(hsa-runtime64_VERSION "0.0.0")
+else()
+    find_package(
+        hsa-runtime64
+        1.14
+        REQUIRED
+        CONFIG
+        HINTS
+        ${rocm_version_DIR}
+        ${ROCM_PATH}
+        PATHS
+        ${rocm_version_DIR}
+        ${ROCM_PATH})
 
-find_package(
-    hsa-runtime64
-    1.14
-    REQUIRED
-    CONFIG
-    HINTS
-    ${rocm_version_DIR}
-    ${ROCM_PATH}
-    PATHS
-    ${rocm_version_DIR}
-    ${ROCM_PATH})
+    string(REPLACE "." ";" HSA_RUNTIME_VERSION "${hsa-runtime64_VERSION}")
 
-string(REPLACE "." ";" HSA_RUNTIME_VERSION "${hsa-runtime64_VERSION}")
+    # the following values are encoded into version.h
+    list(GET HSA_RUNTIME_VERSION 0 HSA_RUNTIME_VERSION_MAJOR)
+    list(GET HSA_RUNTIME_VERSION 1 HSA_RUNTIME_VERSION_MINOR)
 
-# the following values are encoded into version.h
-list(GET HSA_RUNTIME_VERSION 0 HSA_RUNTIME_VERSION_MAJOR)
-list(GET HSA_RUNTIME_VERSION 1 HSA_RUNTIME_VERSION_MINOR)
+    target_link_libraries(rocprofiler-sdk-hsa-runtime INTERFACE hsa-runtime64::hsa-runtime64)
+    rocprofiler_config_nolink_target(rocprofiler-sdk-hsa-runtime-nolink
+                                     hsa-runtime64::hsa-runtime64)
 
-target_link_libraries(rocprofiler-sdk-hsa-runtime INTERFACE hsa-runtime64::hsa-runtime64)
-rocprofiler_config_nolink_target(rocprofiler-sdk-hsa-runtime-nolink
-                                 hsa-runtime64::hsa-runtime64)
-
-rocprofiler_parse_hsa_api_table_versions(rocprofiler-sdk-hsa-runtime-nolink)
+    rocprofiler_parse_hsa_api_table_versions(rocprofiler-sdk-hsa-runtime-nolink)
+endif()
 
 # ----------------------------------------------------------------------------------------#
 #
