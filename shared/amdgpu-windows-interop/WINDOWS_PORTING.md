@@ -307,13 +307,24 @@ AMD WDDM display driver      <- the GPU, via the DXG user-mode interface
   top-level `rocr/CMakeLists.txt` now defines them as cache variables,
   discovers them from `ROCM_PATH`/env, and **fails fast with a clear message**
   when they are missing.
+* **`ROCM_PATH`** (ROCm install root) is the third external dependency. The
+  hsa-runtime shader-generation subdirectories (`blit_shaders`,
+  `trap_handler`, `blit_src`) call `find_package(Clang/LLVM REQUIRED CONFIG)`
+  with `HINTS ${ROCM_PATH}/llvm` to obtain the amdgcn-targeting `clang` and
+  `llvm-objcopy` used to assemble the blit/trap GPU code objects. The
+  top-level `rocr/CMakeLists.txt` now validates `ROCM_PATH` on WIN32 (the
+  `llvm/` subdirectory must exist) and fails fast with a clear message. The
+  shader subdirectories also now resolve `clang`/`llvm-objcopy` from their
+  imported CMake targets (instead of relying on them being on `PATH`, which
+  a native Windows ROCm install does not guarantee) and pass the resolved
+  paths to their `add_custom_command`s.
 * **No native-Windows CI** previously exercised the `else()` (non-WSL) WIN32
   branches. The new `rocr-runtime-windows-ci.yml` configures and builds
   `libhsakmt` + `hsa-runtime64` on `windows-2022` with MSVC, pulling
-  `wkmi.lib` from DVC. When the driver-kit artifacts are absent on the
-  runner, it reports the gap as a known external dependency rather than a
-  code failure; when they are present, it performs the real build and
-  surfaces whatever compile/link errors remain.
+  `wkmi.lib` from DVC. When the driver-kit / LLVM-toolchain artifacts are
+  absent on the runner, it reports the gap as a known external dependency
+  rather than a code failure; when they are present, it performs the real
+  build and surfaces whatever compile/link errors remain.
 * **`dtif64a.dll`** (the DTIF dispatch/task interface library referenced by
   `thunk_loader_win.cpp`) is an external runtime dependency that ships with the
   Windows ROCm/driver package — it is not in the repository.
@@ -321,10 +332,11 @@ AMD WDDM display driver      <- the GPU, via the DXG user-mode interface
 ### Status
 
 The user-mode port is written; the native-Windows **build wiring and CI are
-in progress**. The native build is gated on the external driver-kit artifacts
-(`DK_HEADER` + `dxcore.lib`). Once those are available on a Windows runner,
-the CI job above will tell us how much of the existing WIN32 code compiles and
-links end to end.
+in progress**. The native build is gated on three external artifacts: the
+driver-kit headers + `dxcore.lib` (`DK_HEADER` / `DXCORE_LIB_PATH`) and the
+ROCm LLVM toolchain for shader codegen (`ROCM_PATH`). Once those are
+available on a Windows runner, the CI job above will tell us how much of the
+existing WIN32 code compiles and links end to end.
 
 ## Building on Windows
 
@@ -344,12 +356,14 @@ ctest --test-dir build-ttd -C Release --output-on-failure
 cmake -S projects\rocprofiler-compute -B build-compute -G "Visual Studio 17 2022" -A x64
 py -3 -m pytest projects\rocprofiler-compute\tests\unit\utils\test_platform_support.py
 
-:: rocr-runtime (native Windows; needs the AMD driver kit)
+:: rocr-runtime (native Windows; needs the AMD driver kit + ROCm LLVM toolchain)
 :: DK_HEADER = driver-kit header root, DXCORE_LIB_PATH = dir with dxcore.lib
+:: ROCM_PATH = ROCm install root providing llvm/ (clang + llvm-objcopy, amdgcn)
 cmake -S projects\rocr-runtime -B build-rocr -G "Visual Studio 17 2022" -A x64 ^
       -DBUILD_SHARED_LIBS=ON ^
       -DDK_HEADER=C:\ROCm\driver-kit ^
-      -DXCORE_LIB_PATH=C:\ROCm\driver-kit\lib
+      -DXCORE_LIB_PATH=C:\ROCm\driver-kit\lib ^
+      -DROCM_PATH=C:\ROCm
 cmake --build build-rocr --config Release
 ```
 
@@ -382,7 +396,9 @@ each has a test or a reviewer-visible table above to catch drift.
    the DVC pointer files still need the real binaries.
 5. **rocr-runtime native build**: the user-mode Windows port (DXG/WDDM backend
    + HSA runtime) is written; the build wiring and CI are in progress. Supply
-   the external AMD driver-kit artifacts (`DK_HEADER` headers + `dxcore.lib`)
-   on a Windows runner and let `rocr-runtime-windows-ci.yml` surface the
-   remaining compile/link errors. `dtif64a.dll` (external runtime dependency)
-   must also be available for kernel dispatch.
+   the external artifacts on a Windows runner — the AMD driver-kit
+   (`DK_HEADER` headers + `dxcore.lib`) and the ROCm LLVM toolchain
+   (`ROCM_PATH` -> `llvm/`, for blit/trap shader codegen) — and let
+   `rocr-runtime-windows-ci.yml` surface the remaining compile/link errors.
+   `dtif64a.dll` (external runtime dependency) must also be available for
+   kernel dispatch.

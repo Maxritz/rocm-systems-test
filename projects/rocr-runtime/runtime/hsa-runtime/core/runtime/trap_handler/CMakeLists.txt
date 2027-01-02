@@ -74,11 +74,16 @@ if (NOT _n_postfix EQUAL _n_devs OR
     "SOURCE_SUFFIX=${_n_suffix} ASM_DEFSYM=${_n_defsym}")
 endif()
 
+# Resolve the clang / llvm-objcopy tool paths from the imported targets. Do
+# this unconditionally (not only in verbose mode) so the custom commands below
+# use the resolved paths rather than relying on `clang` / `llvm-objcopy` being
+# on PATH — which is not the case for a native Windows ROCm install.
+get_property(CLANG_PATH TARGET clang PROPERTY LOCATION)
+get_property(LLVM_OBJCOPY_PATH TARGET llvm-objcopy PROPERTY LOCATION)
+
 if(${CMAKE_VERBOSE_MAKEFILE})
-  get_property(clang_path TARGET clang PROPERTY LOCATION)
-  get_property(objcopy_path TARGET llvm-objcopy PROPERTY LOCATION)
-  message("Using clang from: ${clang_path}")
-  message("Using llvm-objcopy from: ${objcopy_path}")
+  message("Using clang from: ${CLANG_PATH}")
+  message("Using llvm-objcopy from: ${LLVM_OBJCOPY_PATH}")
   message("Trap handlers assembled for: ${TARGET_DEVS}")
 endif()
 
@@ -101,7 +106,7 @@ function(gen_kernel_bc TARGET_ID INPUT_FILE OUTPUT_FILE DEFSYM)
   "-x assembler -target amdgcn-amd-amdhsa -mcpu=${TARGET_ID} ${DEFSYM_ARG} -o ${CODE_OBJECT} ${INPUT_FILE}")
 
   ## Add custom command to produce a code object file.
-  add_custom_command(OUTPUT ${CODE_OBJECT} COMMAND clang ${CLANG_ARG_LIST}
+  add_custom_command(OUTPUT ${CODE_OBJECT} COMMAND ${CLANG_PATH} ${CLANG_ARG_LIST}
     DEPENDS ${INPUT_FILE} clang
     COMMENT "BUILDING bitcode for ${OUTPUT_FILE}..."
     VERBATIM)
@@ -110,7 +115,7 @@ function(gen_kernel_bc TARGET_ID INPUT_FILE OUTPUT_FILE DEFSYM)
 
   ## Extract .text segment
   add_custom_command(OUTPUT ${OUTPUT_FILE}
-                     COMMAND llvm-objcopy ${OBJCOPY_ARG_LIST}
+                     COMMAND ${LLVM_OBJCOPY_PATH} ${OBJCOPY_ARG_LIST}
                      DEPENDS ${CODE_OBJECT} llvm-objcopy
                      COMMENT "Extracting binary for ${OUTPUT_FILE}..."
                      VERBATIM)

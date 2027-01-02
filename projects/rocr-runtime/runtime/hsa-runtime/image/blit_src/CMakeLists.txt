@@ -55,13 +55,18 @@ if (NOT DEFINED TARGET_DEVICES)
 endif()
 set( TARGET_DEVICES ${TARGET_DEVICES} CACHE STRING "Build targets" FORCE )
 
+# Resolve the clang tool path from the imported target. Do this
+# unconditionally (not only in verbose mode) so the custom command below uses
+# the resolved path rather than relying on `clang` being on PATH — which is
+# not the case for a native Windows ROCm install.
+get_property(CLANG_PATH TARGET clang PROPERTY LOCATION)
+
 if(${CMAKE_VERBOSE_MAKEFILE})
-  get_property(clang_path TARGET clang PROPERTY LOCATION)
-  message("Using clang from: ${clang_path}")
+  message("Using clang from: ${CLANG_PATH}")
   message("Build Setting:")
   message("  Target Devices*: ${TARGET_DEVICES}")
   message("  (Specify \";\" separated list of target IDs.)")
-  message("       Clang path: ${clang_path}")
+  message("       Clang path: ${CLANG_PATH}")
 endif()
 
 ##==========================================
@@ -78,7 +83,7 @@ function(gen_kernel_bc TARGET_ID INPUT_FILE OUTPUT_FILE)
 
   ## Add custom command to produce a code object file.
   ## This depends on the kernel source file & compiler.
-  add_custom_command(OUTPUT ${OUTPUT_FILE} COMMAND clang ${CLANG_ARG_LIST}
+  add_custom_command(OUTPUT ${OUTPUT_FILE} COMMAND ${CLANG_PATH} ${CLANG_ARG_LIST}
     DEPENDS ${INPUT_FILE} clang
     COMMENT "BUILDING bitcode for ${OUTPUT_FILE}..."
     VERBATIM)
