@@ -137,8 +137,7 @@ endif()
 # Native Windows driver-kit dependencies
 #
 # The DXG/WDDM backend (libhsakmt/src/dxg) and the hsa-runtime64 WIN32 build
-# need two external AMD driver-kit artifacts that are not vendored in this
-# repository:
+# need external artifacts that are not vendored in this repository:
 #
 #   DK_HEADER        Root of the AMD Windows driver-kit headers. The DXG
 #                    backend includes <d3dkmthk.h> (Windows SDK, always
@@ -151,13 +150,46 @@ endif()
 #                    interface (the runtime's DxcoreLoader resolves the actual
 #                    entry points from Gdi32.dll at run time).
 #
+#   ROCM_PATH        Root of a ROCm install. On native Windows the
+#                    hsa-runtime shader-generation subdirectories
+#                    (blit_shaders, trap_handler, blit_src) call
+#                    find_package(Clang/LLVM REQUIRED CONFIG) with
+#                    HINTS ${ROCM_PATH}/llvm to obtain the amdgcn-targeting
+#                    clang and llvm-objcopy used to assemble the blit/trap
+#                    GPU code objects. Without this the configure step fails
+#                    in those subdirectories with an obscure CMake error; we
+#                    validate it here so the message is clear.
+#
 # These are supplied by a Windows ROCm / driver install. On Linux/WSL builds
 # they are not used (the WSL path in libhsakmt/CMakeLists_wsl.txt builds
-# rocdxg against /dev/dxg instead). On native Windows, configure fails fast
-# with a clear message when they are missing rather than producing broken
-# include paths and link errors deep in the build.
+# rocdxg against /dev/dxg instead, and the ROCm LLVM toolchain is the host
+# build toolchain). On native Windows, configure fails fast with a clear
+# message when they are missing rather than producing broken include paths
+# and link errors deep in the build.
 #
 if (WIN32)
+    # ROCM_PATH: root of a ROCm install providing the LLVM toolchain
+    # (clang + llvm-objcopy) used by the hsa-runtime shader codegen. Discover
+    # from the environment, but require an explicit cache value on WIN32 so
+    # the path is reproducible and the failure mode is explicit.
+    if (NOT DEFINED ROCM_PATH)
+        if (DEFINED ENV{ROCM_PATH})
+            set(ROCM_PATH "$ENV{ROCM_PATH}" CACHE PATH "ROCm install root (provides the LLVM toolchain for shader codegen)")
+        endif()
+    endif()
+
+    if (NOT ROCM_PATH OR NOT EXISTS "${ROCM_PATH}/llvm")
+        message(
+            FATAL_ERROR
+                "rocr-runtime: ROCM_PATH is not set or does not contain an llvm/ "
+                "subdirectory. Native Windows builds need the ROCm LLVM toolchain "
+                "(clang + llvm-objcopy, amdgcn target) to assemble the blit/trap "
+                "GPU code objects. Pass -DROCM_PATH=<path> (typically a Windows "
+                "ROCm install root) or set the ROCM_PATH environment variable. "
+                "See shared/amdgpu-windows-interop/WINDOWS_PORTING.md.")
+    endif()
+
+    message(STATUS "rocr-runtime: ROCM_PATH = ${ROCM_PATH}")
     # DK_HEADER: driver-kit header root. Discover from ROCM_PATH / env, but
     # require an explicit cache value so the path is reproducible.
     if (NOT DEFINED DK_HEADER)
